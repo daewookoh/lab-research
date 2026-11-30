@@ -1,0 +1,48 @@
+
+== 1. 11월 커밋 이력 (main) ==
+총 커밋 36건 / 작업 커밋 15 / 노트·검토 커밋 15 / 그 외(연구책임자 등) 6
+실행된 근무일(커밋 있는 날): 16일 — 2026-11-02, 2026-11-10, 2026-11-11, 2026-11-12, 2026-11-13, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19, 2026-11-20, 2026-11-22, 2026-11-23, 2026-11-24, 2026-11-25, 2026-11-26, 2026-11-27
+연구책임자 커밋:
+  2026-11-22 3ce209c Update review note signature confirmation
+  2026-11-22 bf7c3f7 Update review note signature confirmation format
+  2026-11-22 05f2a4c Update review note for 2026-W47
+  2026-11-22 71588ec Update review status to checked for 2026-11-13
+  2026-11-10 50fc684 Update 2026-W45.md
+  2026-11-10 c8a70d6 Update review status to confirmed by 고대우
+11월 근무일 21일(공휴일 없음), 자동 실행 기록 없는 날 5일: 2026-11-03, 2026-11-04, 2026-11-05, 2026-11-06, 2026-11-09
+
+== 2. 코드·문서 규모 (현재 main) ==
+  src/*.py                  22 파일   4637 줄
+  tests/*.py                16 파일   2327 줄
+  research/**/*.py          11 파일   2565 줄
+  research/**/*.md          18 파일   1542 줄
+  notes/*.md                19 파일   1066 줄
+  review/*.md                6 파일    297 줄
+  data/schema/*.json         5 파일    687 줄
+  data/**/*.yaml             8 파일   1719 줄
+  테스트 함수 220개 / 15파일: categories 8, market_price 22, metrics 9, pipeline 9, price 11, product 17, reflow_v0 42, seller 24, sources 8, split 8, survival 8, synth 7, synth_v2 7, transaction 31, trend 9
+  그림(png) 18장
+
+== 3. 백로그 상태 (backlog/Q1.md) ==
+  항목 38건: blocked 2, done 18, todo 18
+  2026년 11월: done 14, todo 1
+  2026년 12월: blocked 2, done 4, todo 8
+  2027년 1월: todo 9
+  과제별: 공통 done 2, 공통 todo 6, 과제1 blocked 2, 과제1 done 16, 과제1 todo 9, 과제2 todo 3
+  blocked: D017b, D018b
+
+== 4. 주간 검토 파일 — 서명·답변 상태 ==
+  2026-W44.md: 서명 완료 / 질문 7건(이월 묶음 0 제외 신규 7) / 답변 4건 / 코멘트 없음
+  2026-W45.md: 서명 완료 / 질문 4건(이월 묶음 0 제외 신규 4) / 답변 0건 / 코멘트 없음
+  2026-W46.md: 서명 완료 / 질문 16건(이월 묶음 3 제외 신규 13) / 답변 0건 / 코멘트 없음
+  2026-W47.md: 서명 완료 / 질문 17건(이월 묶음 5 제외 신규 12) / 답변 0건 / 코멘트 없음
+  2026-W48.md: 서명 대기 / 질문 21건(이월 묶음 5 제외 신규 16) / 답변 0건 / 코멘트 없음
+  합계: 신규 질문 52건, 답변 4건
+
+== 5. 합성 데이터 자산 ==
+  v2 version: 2
+  v2 seed: 20261118
+  v2 reference_date: 2026-11-18
+  v2 건수: seller 800, product 10,000, market_price 14,945, transaction 11,980
+  v1: market_price.jsonl 744KB, product.jsonl 650KB, seller.jsonl 207KB, transaction.jsonl 781KB
+  v2: market_price.jsonl.gz 483KB, product.jsonl.gz 447KB, seller.jsonl.gz 168KB, transaction.jsonl.gz 535KB
