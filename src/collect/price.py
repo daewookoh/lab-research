@@ -7,6 +7,7 @@
     python -m src.collect.price --csv data/collect/inbox/price_go_kr_2026-11.csv --today 2026-11-27 --dry-run
     python -m src.collect.price --csv ... --store data/collect/store            # 적재
     python -m src.collect.price --csv ... --synthetic-input                     # 입력이 합성 CSV 임을 레코드에 표시(collected_by=synthetic)
+    python -m src.collect.price --csv ... --store ... [--no-quality|--force]    # D020 품질 게이트: block 이면 적재 안 함(종료 코드 2)
 
 주의
   - 실제 참가격 CSV 는 D018b(사람 작업) 전까지 받지 못했다. 열 이름은 D016 에서 포털 페이지로 확인한 7개
@@ -294,8 +295,10 @@ def aggregate(matched: list[tuple[dict, dict]], cfg: dict, products: dict[str, d
 # ----- 5) 전체 실행 -------------------------------------------------------------------
 def run(csv_path: Path, items_cfg: dict, products: dict[str, dict] | None, today: date,
         store: P.Store | None = None, collected_by: str = "api", start_id: int = 1,
-        created_at: str | None = None) -> dict:
-    """파일 1개 → 레코드 → 검증 → (store 가 있으면) 적재. 요약 dict 를 돌려준다. 검증 오류가 있으면 적재하지 않는다."""
+        created_at: str | None = None, quality_rules: dict | None = None, force: bool = False,
+        expect_month: str | None = None) -> dict:
+    """파일 1개 → 레코드 → 검증 → (quality_rules 가 있으면 D020 품질 게이트) → (store 가 있으면) 적재. 요약 dict 를 돌려준다.
+    검증 오류가 있으면 적재하지 않는다. 품질 게이트에 block 이 있으면 force=True 가 아닌 한 적재하지 않는다(out['quality'] 에 결과)."""
     raw_rows, colmap, enc = read_csv(csv_path)
     rows, dropped = normalize_rows(raw_rows)
     matched, unmatched = match_rows(rows, items_cfg)
@@ -314,10 +317,22 @@ def run(csv_path: Path, items_cfg: dict, products: dict[str, dict] | None, today
         "n_records": len(records), "n_errors": sum(len(v) for v in errs.values()),
         "errors": [e for es in errs.values() for e in es][:20],
         "n_warnings": sum(len(v) for v in warns.values()), "warnings": [w for ws in warns.values() for w in ws][:20],
-        "records": records, "ingest": None,
+        "records": records, "ingest": None, "quality": None,
     }
-    if store is not None and not errs:
-        out["ingest"] = store.ingest("market_price", records, JOB_ID, extra={"source_file": csv_path.name, "n_rows": len(rows), "n_matched": len(matched)})
+    if quality_rules is not None and not errs:
+        from src.collect import validate as V  # 순환 import 방지(validate 가 price 를 CLI 에서만 쓴다)
+        out["quality"] = V.validate_batch(records, products, today, quality_rules, store=store, job_id=JOB_ID,
+                                          per_item=dict(per_item), n_rows=len(rows), n_matched=len(matched), expect_month=expect_month)
+        # D005 의 정상가 비율 경고(0.1~1.5·신품 1.0 초과)는 R1 의 소스별 범위로 대체 — 이중 보고 방지
+        kept = [w for w in out["warnings"] if "정상가" not in w]
+        out["n_warnings"] -= (len(out["warnings"]) - len(kept))
+        out["warnings"] = kept
+    gate_ok = out["quality"] is None or out["quality"]["ok"] or force
+    if store is not None and not errs and gate_ok:
+        out["ingest"] = store.ingest("market_price", records, JOB_ID,
+                                     extra={"source_file": csv_path.name, "n_rows": len(rows), "n_matched": len(matched),
+                                            "per_item": dict(sorted(per_item.items())), "survey_dates": out["survey_dates"],
+                                            "quality": None if out["quality"] is None else {"n_warn": out["quality"]["n_warn"], "n_block": out["quality"]["n_block"], "forced": bool(force and not out["quality"]["ok"])}})
     return out
 
 
@@ -334,8 +349,13 @@ def format_summary(s: dict) -> str:
         lines.append("  " + e)
     for w in s["warnings"]:
         lines.append("  " + w)
+    if s.get("quality") is not None:
+        from src.collect import validate as V
+        lines.append(V.format_report(s["quality"]))
     if s["ingest"]:
         lines.append(f"적재 {s['ingest']}")
+    elif s.get("quality") is not None and not s["quality"]["ok"]:
+        lines.append("적재 안 함 (품질 게이트 block — --force 로 무시 가능)")
     return "\n".join(lines)
 
 
@@ -350,6 +370,9 @@ def main(argv=None) -> int:
     ap.add_argument("--synthetic-input", action="store_true", help="입력이 합성 CSV 이면 collected_by=synthetic")
     ap.add_argument("--start-id", type=int, default=1)
     ap.add_argument("--dump", type=Path, default=None, help="레코드를 JSONL 로 저장")
+    ap.add_argument("--no-quality", action="store_true", help="D020 품질 게이트(data/collect/quality_rules.yaml) 생략")
+    ap.add_argument("--force", action="store_true", help="품질 게이트 block 이 있어도 적재")
+    ap.add_argument("--expect-month", type=str, default=None, help="YYYY-MM. 파일이 이 달 것이어야 함(기본 실행일의 전달)")
     a = ap.parse_args(argv)
 
     today = date.fromisoformat(a.today) if a.today else date.today()
@@ -359,13 +382,20 @@ def main(argv=None) -> int:
     if a.store and not a.dry_run:
         pcfg = P.load_config()
         store = P.Store(a.store, pcfg["dedup_keys"])
-    s = run(a.csv, cfg, products, today, store=store, collected_by="synthetic" if a.synthetic_input else "api", start_id=a.start_id)
+    rules = None
+    if not a.no_quality:
+        from src.collect import validate as V
+        rules = V.load_rules()
+    s = run(a.csv, cfg, products, today, store=store, collected_by="synthetic" if a.synthetic_input else "api", start_id=a.start_id,
+            quality_rules=rules, force=a.force, expect_month=a.expect_month)
     print(format_summary(s))
     if a.dump:
         with open(a.dump, "w", encoding="utf-8") as f:
             for r in s["records"]:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
-    return 1 if s["n_errors"] else 0
+    if s["n_errors"]:
+        return 1
+    return 2 if (s.get("quality") is not None and not s["quality"]["ok"] and not a.force) else 0
 
 
 if __name__ == "__main__":

@@ -1,0 +1,65 @@
+# 수집 결과 품질 규칙 v0.1 — D020 (2026-12-01) / AI 연구보조(Claude) 초안, 연구책임자 승인 전
+#
+# src/collect/validate.py 가 읽는다. 스키마 검증(src/schema/market_price.py, 3단계)은 "레코드 하나가 형식에 맞는가" 를 보고,
+# 여기 규칙은 "수집 결과 한 묶음(파일·실행)이 이전 수집과 견주어 이상하지 않은가" 를 본다. 전부 경고(warn)·차단(block) 두 단계.
+#
+#   block : 적재하지 않는다(사람이 보고 결정). 예) 월간 파일이 전월 것, 조사일이 전부 이미 적재된 것.
+#   warn  : 적재는 하되 보고서에 남긴다.
+#
+# 숫자는 전부 가정이다. 실 파일(D018b)·실 운영 자료가 오기 전까지 합성(D019 price_synth)으로만 돌려 봤다.
+
+version: "0.1"
+defined_on: "2026-12-01"
+status: draft
+
+# 1) 소스별 정상가 대비 비율(price_ratio = 환산 중앙값 ÷ product.list_price_krw) 경고 범위.
+#    D005 의 기본 규칙(0.1 미만·1.5 초과 경고, 신품 1.0 초과 경고)은 온라인 등록가를 염두에 둔 것이라
+#    참가격(오프라인 낱개 실판매가)은 1.0 초과가 정상(D019: 합성에서 1.01~1.26배). 플랫폼별로 범위를 따로 둔다.
+#    default 는 price_sources.yaml 에 없는 플랫폼·수기 폼 'other' 에 쓴다.
+ratio_bounds:
+  default:            {low: 0.10, high: 1.50, new_above_list: true}    # D005 그대로
+  price_go_kr:        {low: 0.30, high: 2.00, new_above_list: false}   # 낱개 오프라인 소매가: 묶음 정상가의 0.3~2.0배면 정상 범위로 본다(가정)
+  gyeongbuk_price:    {low: 0.30, high: 2.00, new_above_list: false}   # 같은 성격(지자체 밥상물가, D016)
+  naver_apihub_shop:  {low: 0.10, high: 1.50, new_above_list: true}    # 온라인 등록가 — 기본과 같음
+  naver_shopping_web: {low: 0.10, high: 1.50, new_above_list: true}
+  coupang_partners:   {low: 0.10, high: 1.50, new_above_list: true}
+  coupang_web:        {low: 0.10, high: 1.50, new_above_list: true}
+  bunjang:            {low: 0.05, high: 1.20, new_above_list: true}    # 중고 앱: 정상가의 5% 까지 내려갈 수 있다(가정)
+  joongna:            {low: 0.05, high: 1.20, new_above_list: true}
+  daangn:             {low: 0.05, high: 1.20, new_above_list: true}
+  manual_search:      {low: 0.10, high: 1.50, new_above_list: true}    # 수기 폼(온라인 관측 가정)
+
+# 2) 같은 상품·플랫폼·상태의 연속 조사일 사이 중앙값 급변. 비율 = 이번 중앙값 ÷ 직전 중앙값.
+#    ±30% 를 넘으면 warn(백로그 D020 명세). 직전 관측은 이번 묶음 안의 앞 조사일 또는 저장소의 마지막 관측(있으면).
+median_jump:
+  warn_ratio: 0.30          # |비율 − 1| > 0.30 → warn
+  block_ratio: null         # 차단 없음(가격 급변은 사실일 수 있다). 숫자를 넣으면 그 이상은 block
+  max_gap_days: 90          # 직전 관측이 이보다 오래됐으면 비교하지 않는다(의미 없는 비교 방지)
+
+# 3) item 별 매칭 행 수가 전월(직전 실행 manifest 의 per_item) 대비 급감. 비율 = 이번 ÷ 직전.
+#    실 파일에서 상품명 표기가 바뀌면 매칭이 0 이 되는 것이 가장 흔한 고장일 것이라(D019 고찰) 0 은 block.
+item_count_drop:
+  warn_ratio: 0.50          # 절반 이하로 줄면 warn
+  block_if_zero: true       # 직전엔 있었는데 이번엔 0 행이면 block
+  min_prev_rows: 10         # 직전 행 수가 이보다 작으면 비율 판정 생략(표본 작음)
+
+# 4) 월간 파일이 전월 것인지(포털 갱신 지연) 판정. 파일의 조사일 최대값이 속한 달 = 파일 달.
+#    기대 달(--expect-month, 기본 실행일 전달)보다 이르면 block(이미 적재한 달을 다시 받은 것), 조사일이 전부 저장소에 있어도 block.
+file_month:
+  expect: previous_month    # previous_month | same_month
+  older_than_expected: block
+  all_dates_already_stored: block
+  future_dates: block       # 조사일 > 기준일 은 스키마 검증에서 이미 오류 — 여기선 묶음 단위로 한 번 더
+
+# 5) 묶음 안 기본 품질(값은 가정)
+batch:
+  min_records: 1            # 레코드 0 이면 block (매칭 전멸)
+  min_listings_warn: 3      # D005 와 동일 — 레코드별 표본 3 미만 warn 비율이 아래를 넘으면 묶음 warn
+  low_listings_share_warn: 0.30
+  unmatched_share_warn: 0.99  # 미매칭 행 비율이 이보다 크면 warn (실 파일은 품목 수백 개라 대부분 미매칭이 정상 → 느슨하게)
+
+# 6) 내용 해시 대상(D019 고찰: notes 한 글자만 달라도 conflict). src/collect/pipeline.py content_hash 의 제외 목록을 여기서 명시.
+#    관측값만 해시한다. 출처·실행 메타데이터(created_at, price_id, run_id)와 자유 텍스트(notes)는 제외.
+content_hash_ignore:
+  market_price: [created_at, price_id, run_id, notes]
+  trend_index: [created_at, trend_id, run_id, notes]

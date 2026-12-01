@@ -166,7 +166,23 @@ def record_key(rec: dict, key_fields: list[str]) -> tuple:
     return tuple(_get(rec, f) for f in key_fields)
 
 
-def content_hash(rec: dict, ignore=("created_at", "price_id", "trend_id", "run_id")) -> str:
+# 내용 해시에서 뺄 필드 — 관측값만 해시한다(D020 R6, data/collect/quality_rules.yaml 의 content_hash_ignore 와 같아야 함).
+# created_at·price_id·run_id 는 실행 메타데이터, notes 는 자유 텍스트(D019: notes 한 글자 차이로 전부 conflict 가 됐던 문제).
+HASH_IGNORE: dict[str, tuple[str, ...]] = {
+    "market_price": ("created_at", "price_id", "run_id", "notes"),
+    "trend_index": ("created_at", "trend_id", "run_id", "notes"),
+}
+_HASH_IGNORE_ANY = tuple(sorted({f for fs in HASH_IGNORE.values() for f in fs}))
+
+
+def hash_ignore_fields(table: str) -> tuple[str, ...]:
+    return HASH_IGNORE.get(table, _HASH_IGNORE_ANY)
+
+
+def content_hash(rec: dict, ignore: tuple[str, ...] | None = None, table: str | None = None) -> str:
+    """table 을 주면 그 테이블의 제외 목록, ignore 를 주면 그대로, 둘 다 없으면 모든 테이블의 합집합을 뺀다."""
+    if ignore is None:
+        ignore = hash_ignore_fields(table) if table else _HASH_IGNORE_ANY
     body = {k: v for k, v in rec.items() if k not in ignore}
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
@@ -200,7 +216,7 @@ class Store:
                 for line in f:
                     if line.strip():
                         r = json.loads(line)
-                        out[record_key(r, kf)] = content_hash(r)
+                        out[record_key(r, kf)] = content_hash(r, table=table)
         return out
 
     def ingest(self, table: str, records: list[dict], job_id: str, run_id: str | None = None, extra: dict | None = None) -> dict:
@@ -212,7 +228,7 @@ class Store:
         seen_in_batch: dict[tuple, str] = {}
         for rec in records:
             k = record_key(rec, kf)
-            h = content_hash(rec)
+            h = content_hash(rec, table=table)
             prev = have.get(k, seen_in_batch.get(k))
             if prev is None:
                 rec = dict(rec, run_id=rec.get("run_id", run_id))
