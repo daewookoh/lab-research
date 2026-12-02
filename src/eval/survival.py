@@ -2,6 +2,8 @@
 
 실행 환경에 lifelines·statsmodels 를 설치할 수 없어(패키지 저장소 차단) numpy/scipy 만으로 구현했다.
 - kaplan_meier(): 생존함수 추정 + 중앙값
+- aalen_johansen(): 경쟁위험 누적발생함수(CIF) — 판매·철회·폐기를 서로 다른 원인으로 두고 "실제로 팔릴 확률" 을 잰다 (D021b)
+- lognormal_event_prob(): 로그정규 점추정 + σ → P(T ≤ h)
 - ols(): 더미 설계행렬 최소제곱 (log 판매기간 회귀)
 - lognormal_aft(): 로그정규 AFT 회귀 MLE — log T = Xβ + σ·ε, ε ~ N(0,1), 중도절단 행은 생존확률 1−Φ(z) 로 기여
   (합성 v1 의 잠재 T 가 lognormal × 승수 이므로 모형이 정확히 맞는 경우. 실데이터에선 Weibull·Cox 와 비교해야 함)
@@ -53,6 +55,67 @@ def kaplan_meier(time: np.ndarray, event: np.ndarray) -> KMResult:
         risk.append(n_risk)
         ev.append(d)
     return KMResult(uniq, np.array(surv), np.array(risk), np.array(ev), int(len(time)), int(event.sum()))
+
+
+@dataclass
+class AJResult:
+    """Aalen–Johansen 경쟁위험 누적발생함수(CIF) 추정 결과 (D021b, 2026-12-02).
+
+    times: 어떤 원인이든 사건이 난 시각(오름차순), survival: 전체 사건 없음 확률 S(t)(모든 원인을 사건으로 본 KM),
+    cif: {원인: 각 시각 직후의 CIF_k(t)}. 모든 원인의 CIF 합 + S(t) = 1.
+    """
+    times: np.ndarray
+    survival: np.ndarray
+    cif: dict[int, np.ndarray]
+    n_at_risk: np.ndarray
+    n: int
+    n_by_cause: dict[int, int]
+
+    def cif_at(self, cause: int, t: float) -> float:
+        idx = np.searchsorted(self.times, t, side="right") - 1
+        return 0.0 if idx < 0 else float(self.cif[cause][idx])
+
+    def survival_at(self, t: float) -> float:
+        idx = np.searchsorted(self.times, t, side="right") - 1
+        return 1.0 if idx < 0 else float(self.survival[idx])
+
+
+def aalen_johansen(time: np.ndarray, cause: np.ndarray, causes: tuple[int, ...] | None = None) -> AJResult:
+    """경쟁위험 누적발생함수 (Aalen–Johansen). time: 관측 기간, cause: 0=중도절단, 1,2,… = 사건 원인(판매·철회·폐기).
+
+    CIF_k(t) = Σ_{t_j ≤ t} S(t_j−) · d_kj / n_j — 원인 k 의 사건이 t 까지 "실제로 일어날" 확률. 경쟁 사건을 절단으로 취급한
+    1 − KM 은 "경쟁 사건이 없었다면" 의 순(net) 확률이라 CIF 보다 크다(둘의 차이가 경쟁 사건의 몫). 경쟁 원인이 없으면 CIF = 1 − KM.
+    """
+    time = np.asarray(time, dtype=float)
+    cause = np.asarray(cause, dtype=int)
+    if causes is None:
+        causes = tuple(int(c) for c in np.unique(cause) if c != 0)
+    order = np.argsort(time, kind="stable")
+    time, cause = time[order], cause[order]
+    uniq = np.unique(time[cause != 0])
+    s_prev = 1.0
+    surv, risk = [], []
+    cif = {k: [] for k in causes}
+    acc = {k: 0.0 for k in causes}
+    for t in uniq:
+        n_risk = int(np.sum(time >= t))
+        at_t = time == t
+        d_all = int(np.sum(at_t & (cause != 0)))
+        for k in causes:
+            d_k = int(np.sum(at_t & (cause == k)))
+            acc[k] += s_prev * d_k / n_risk
+            cif[k].append(acc[k])
+        s_prev *= 1.0 - d_all / n_risk
+        surv.append(s_prev)
+        risk.append(n_risk)
+    return AJResult(uniq, np.array(surv), {k: np.array(v) for k, v in cif.items()}, np.array(risk), int(len(time)),
+                    {k: int(np.sum(cause == k)) for k in causes})
+
+
+def lognormal_event_prob(median_days: np.ndarray, sigma: float, horizon: float, floor_days: float = 0.5) -> np.ndarray:
+    """로그정규 AFT 점추정(중앙값 T̂)과 σ 에서 P(T ≤ horizon) = Φ((log h − log T̂)/σ). CIF 보정 평가(D021b)의 예측 확률."""
+    med = np.maximum(np.asarray(median_days, dtype=float), floor_days)
+    return stats.norm.cdf((np.log(max(horizon, floor_days)) - np.log(med)) / sigma)
 
 
 def design_matrix(cat_cols: dict[str, tuple[np.ndarray, str]], num_cols: dict[str, np.ndarray] | None = None,

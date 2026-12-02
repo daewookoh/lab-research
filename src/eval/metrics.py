@@ -5,6 +5,8 @@
 
   판매기간(회귀)        mape · median_ape · within_pct · log_bias  — sold(사건) 행에서만 정의
   절단 행               censored_hit_rate("T̂ > 관측일" 적중) · concordance_index(순위, src/eval/survival 재사용)
+  절단 분모 v2 (D021b)  censored_hit_by_status(관리적 절단 listed·partially_sold 만 / 철회 전 예측 적중 분리) · hit_all_v2
+                        · cif_calibration(경쟁위험 Aalen–Johansen 판매 CIF 대비 예측 확률 보정) — 문서 research/2026-12-02/metrics_censor_v2.md
   묶음                  duration_eval() — 위 전부 + sold·절단 합산 적중률 한 번에
   등급 분류             confusion_matrix · classification_report(정밀도·재현율·F1, macro/weighted, 정확도)
   채널 추천             top1_hit_rate · topk_hit_rate
@@ -23,6 +25,7 @@ from src.eval.survival import concordance_index
 
 __all__ = [
     "mape", "median_ape", "within_pct", "log_bias", "censored_hit_rate", "duration_eval",
+    "ADMIN_CENSOR_STATUSES", "COMPETING_STATUSES", "censored_hit_by_status", "hit_all_v2", "cif_calibration",
     "confusion_matrix", "classification_report", "top1_hit_rate", "topk_hit_rate", "bootstrap_ci",
 ]
 
@@ -90,13 +93,96 @@ def censored_hit_rate(pred, time, event) -> float:
     return float(np.mean(p[m] > t[m]))
 
 
-def duration_eval(pred, time, event, pct: float = 0.20, min_abs_days: float = 0.0, floor_days: float = 1.0) -> dict[str, float]:
+#: 절단 분모 v2(D021b, 2026-12-02). 관리적 절단 = 관측 기준일(스냅샷)에 아직 판매 중인 행 — "T > 관측일" 이 참인 유일한 절단.
+#: 철회·폐기는 판매와 **경쟁하는 사건**(판매자 사정·유통기한)이라 절단 적중률의 분모에서 뺀다. partially_sold 가 관리적 절단인지는
+#: 운영 정의(11-23 질문 2, Q-D D1)에 달려 있어 기본값에 넣되 인자로 뺄 수 있게 둔다.
+ADMIN_CENSOR_STATUSES: tuple[str, ...] = ("listed", "partially_sold")
+COMPETING_STATUSES: tuple[str, ...] = ("withdrawn", "disposed")
+
+
+def censored_hit_by_status(pred, time, status, admin: Sequence[str] = ADMIN_CENSOR_STATUSES,
+                           competing: Sequence[str] = COMPETING_STATUSES) -> dict[str, float]:
+    """절단 행 적중률을 **상태별로 나눠** 계산한다(D021b, 문서 metrics_censor_v2.md §2).
+
+    반환: hit_admin / n_admin — 관리적 절단(admin 상태) 행에서 T̂ > 관측일 인 비율 = 목표 지표용 절단 적중률 v2,
+          hit_listed / n_listed — 그중 `listed` 만(partially_sold 정의가 바뀔 때의 하한),
+          hit_withdrawn / n_withdrawn — 철회 행에서 T̂ > 철회일 ("철회 전 예측 적중": 진단용, 목표 지표 아님),
+          hit_competing / n_competing — 철회+폐기 전체.
+    해당 행이 없으면 nan. status 는 거래 status 문자열 배열(sold 행은 무시).
+    """
+    p, t = _arr(pred), _arr(time)
+    st = np.asarray(status).astype(str)
+    out: dict[str, float] = {}
+    for key, mask in (("admin", np.isin(st, list(admin))), ("listed", st == "listed"),
+                      ("withdrawn", st == "withdrawn"), ("competing", np.isin(st, list(competing)))):
+        out[f"n_{key}"] = int(mask.sum())
+        out[f"hit_{key}"] = float(np.mean(p[mask] > t[mask])) if mask.any() else float("nan")
+    return out
+
+
+def hit_all_v2(pred, time, event, status, pct: float = 0.20, min_abs_days: float = 0.0,
+               admin: Sequence[str] = ADMIN_CENSOR_STATUSES) -> float:
+    """합산 적중률 v2: (sold ±pct 적중 + 관리적 절단 행 T̂>관측일 적중) / (sold + 관리적 절단 행 수). 철회·폐기 행은 분모에서 제외."""
+    p, t, e = _arr(pred), _arr(time), _arr(event, int)
+    st = np.asarray(status).astype(str)
+    sold = e == 1
+    adm = (~sold) & np.isin(st, list(admin))
+    keep = sold | adm
+    if not keep.any():
+        return float("nan")
+    tol = np.maximum(pct * t, min_abs_days)
+    hit = np.where(sold, np.abs(p - t) <= tol, p > t)
+    return float(np.mean(hit[keep]))
+
+
+def cif_calibration(prob, time, cause, horizon: float, n_bins: int = 10, sale_cause: int = 1) -> dict:
+    """판매 CIF 보정(calibration) 평가 (D021b, 문서 §3). 경쟁위험(철회·폐기)을 반영한 "h 일 안에 실제로 팔릴 확률" 과 모델 예측 확률을 비교.
+
+    prob: 행별 예측 P(h 일 안에 판매) (예: lognormal_event_prob), time: 관측 기간, cause: 0 절단 / 1 판매 / 2 철회 / 3 폐기 …
+    예측 확률 분위 구간(n_bins)마다 예측 평균 vs Aalen–Johansen 판매 CIF(h) 를 구하고,
+    반환: bins(list of dict: n, pred_mean, cif, net(경쟁 사건을 절단으로 본 1−KM)), ece(구간 가중 |pred − cif| 평균),
+          ece_net(같은 것을 1−KM 기준으로), overall_pred, overall_cif, overall_net. 구간은 분위수 경계(동률이면 합쳐짐).
+    """
+    pr, t, c = _arr(prob), _arr(time), _arr(cause, int)
+    n = len(pr)
+    if n == 0:
+        return {"bins": [], "ece": float("nan"), "ece_net": float("nan"), "overall_pred": float("nan"),
+                "overall_cif": float("nan"), "overall_net": float("nan")}
+    from src.eval.survival import aalen_johansen, kaplan_meier
+    edges = np.unique(np.quantile(pr, np.linspace(0, 1, n_bins + 1)))
+    n_b = max(len(edges) - 1, 1)                   # 예측이 전부 같으면(상수 예측기) 구간 1개
+    idx = np.clip(np.searchsorted(edges, pr, side="right") - 1, 0, n_b - 1)
+    bins = []
+    ece = ece_net = 0.0
+    for b in range(n_b):
+        m = idx == b
+        if not m.any():
+            continue
+        aj = aalen_johansen(t[m], c[m], causes=(sale_cause,))
+        km = kaplan_meier(t[m], (c[m] == sale_cause).astype(int))
+        cif = aj.cif_at(sale_cause, horizon)
+        net = 1.0 - km.survival_at(horizon)
+        pm = float(pr[m].mean())
+        bins.append({"bin": b, "n": int(m.sum()), "pred_mean": pm, "cif": cif, "net": net,
+                     "lo": float(edges[b]), "hi": float(edges[min(b + 1, len(edges) - 1)])})
+        ece += m.sum() / n * abs(pm - cif)
+        ece_net += m.sum() / n * abs(pm - net)
+    aj_all = aalen_johansen(t, c, causes=(sale_cause,))
+    km_all = kaplan_meier(t, (c == sale_cause).astype(int))
+    return {"bins": bins, "ece": float(ece), "ece_net": float(ece_net), "overall_pred": float(pr.mean()),
+            "overall_cif": aj_all.cif_at(sale_cause, horizon), "overall_net": 1.0 - km_all.survival_at(horizon)}
+
+
+def duration_eval(pred, time, event, pct: float = 0.20, min_abs_days: float = 0.0, floor_days: float = 1.0,
+                  status=None) -> dict[str, float]:
     """판매기간 예측 묶음 평가(문서 §3-3).
 
     pred: 일 단위 점추정, time: 관측 기간(sold 면 판매기간, 아니면 등록~관측일), event: 1=판매 0=절단.
     반환 키: n, n_sold, n_censored, censor_rate, mape, median_ape, within_pct(sold 행), mean_log_ratio, rmsle,
             censored_hit(절단 행 T̂>관측일), hit_all(sold ±pct 적중 + 절단 T̂>관측일 을 전체 n 으로 나눈 합산 적중률),
             c_index(risk=−pred, 비교 가능 쌍 기준), c_pairs.
+    status 를 주면(D021b) 절단 분모 v2 키를 더한다: hit_admin·n_admin(관리적 절단만), hit_listed·n_listed, hit_withdrawn·n_withdrawn,
+            hit_competing·n_competing, hit_all_v2(sold + 관리적 절단 행만의 합산 적중률).
     """
     p, t, e = _arr(pred), _arr(time), _arr(event, int)
     sold = e == 1
@@ -114,6 +200,9 @@ def duration_eval(pred, time, event, pct: float = 0.20, min_abs_days: float = 0.
     out["hit_all"] = float(np.mean(hit)) if len(p) else float("nan")
     c, pairs = concordance_index(t, e, -p) if len(p) else (float("nan"), 0)
     out["c_index"], out["c_pairs"] = float(c), int(pairs)
+    if status is not None:
+        out.update(censored_hit_by_status(p, t, status))
+        out["hit_all_v2"] = hit_all_v2(p, t, e, status, pct, min_abs_days)
     return out
 
 

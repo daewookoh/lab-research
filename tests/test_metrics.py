@@ -100,3 +100,63 @@ def test_bootstrap_ci_contains_point_and_narrows():
     assert pt == pytest.approx(M.within_pct(y, p)) and lo <= pt <= hi
     pt2, lo2, hi2 = M.bootstrap_ci(M.within_pct, np.tile(y, 4), np.tile(p, 4), n_boot=200, seed=1)
     assert (hi2 - lo2) < (hi - lo)         # 표본 4배 → 구간이 좁아짐
+
+
+# ----------------------------------------------------------------------------------------------- D021b 절단 분모 v2 (2026-12-02)
+def test_censored_hit_by_status_hand():
+    pred = np.array([30, 30, 30, 30, 30, 30])
+    time = np.array([10, 40, 20, 25, 50, 35])
+    status = ["sold", "listed", "withdrawn", "partially_sold", "disposed", "withdrawn"]
+    r = M.censored_hit_by_status(pred, time, status)
+    assert r["n_admin"] == 2 and r["hit_admin"] == pytest.approx(0.5)         # listed 30>40 F, partially 30>25 T
+    assert r["n_listed"] == 1 and r["hit_listed"] == 0.0
+    assert r["n_withdrawn"] == 2 and r["hit_withdrawn"] == pytest.approx(0.5)  # 30>20 T, 30>35 F
+    assert r["n_competing"] == 3 and r["hit_competing"] == pytest.approx(1 / 3)
+    r2 = M.censored_hit_by_status(pred, time, status, admin=("listed",))
+    assert r2["n_admin"] == 1 and r2["hit_admin"] == 0.0
+    assert np.isnan(M.censored_hit_by_status(pred[:1], time[:1], status[:1])["hit_admin"])
+
+
+def test_hit_all_v2_excludes_competing_rows():
+    pred = np.array([12, 30, 30, 30])
+    time = np.array([10, 40, 20, 25])
+    event = np.array([1, 0, 0, 0])
+    status = ["sold", "listed", "withdrawn", "partially_sold"]
+    # v1 합산: sold 적중(2 ≤ 2) T, listed F, withdrawn T, partially T → 3/4 ; v2: 철회 제외 → 2/3
+    v1 = M.duration_eval(pred, time, event)["hit_all"]
+    r = M.duration_eval(pred, time, event, status=status)
+    assert v1 == pytest.approx(0.75)
+    assert r["hit_all_v2"] == pytest.approx(2 / 3)
+    assert r["hit_admin"] == pytest.approx(0.5) and r["n_withdrawn"] == 1
+    assert "hit_admin" not in M.duration_eval(pred, time, event)              # status 없으면 v1 키만
+
+
+def test_cif_calibration_perfect_model_has_low_ece():
+    from src.eval.survival import lognormal_event_prob
+    rng = np.random.default_rng(11)
+    n = 4000
+    mu = rng.normal(np.log(40), 0.8, n)
+    T = np.exp(mu + 0.6 * rng.standard_normal(n))          # 잠재 판매기간
+    W = rng.exponential(120, n)                              # 독립 철회
+    C = rng.uniform(30, 200, n)                              # 관리적 절단
+    time = np.minimum.reduce([T, W, C])
+    cause = np.where(time == T, 1, np.where(time == W, 2, 0))
+    good = lognormal_event_prob(np.exp(mu), 0.6, 60)        # 참 모형
+    bad = lognormal_event_prob(np.exp(mu) * 3, 0.6, 60)     # 3배 과대 예측
+    r_good = M.cif_calibration(good, time, cause, 60)
+    r_bad = M.cif_calibration(bad, time, cause, 60)
+    assert len(r_good["bins"]) == 10 and sum(b["n"] for b in r_good["bins"]) == n
+    # 참 모형은 순(net) 확률과 맞고(ece_net 작음), CIF 와는 철회 몫만큼 차이 ; 과대 예측 모형은 둘 다 크게 어긋남
+    assert r_good["ece_net"] < 0.03
+    assert r_good["overall_cif"] < r_good["overall_net"]
+    assert r_bad["ece_net"] > 0.15 and r_bad["ece"] > r_good["ece"]
+    assert np.isnan(M.cif_calibration([], [], [], 60)["ece"])
+
+
+def test_cif_calibration_constant_prediction_single_bin():
+    rng = np.random.default_rng(2)
+    t = rng.exponential(40, 300).round()
+    c = rng.integers(0, 3, 300)
+    r = M.cif_calibration(np.full(300, 0.6), t, c, 60)
+    assert len(r["bins"]) == 1 and r["bins"][0]["n"] == 300
+    assert r["ece"] == pytest.approx(abs(0.6 - r["overall_cif"]))
