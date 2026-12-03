@@ -77,11 +77,12 @@ def test_forbidden_columns():
     cols = ["category_code", "latent_T_days", "status", "duration_days", "ref_demand", "total_ref",
             "transaction_id", "list_price_krw", "season_state", "elapsed_days", "total"]
     bad = S.forbidden_columns(cols)
-    assert set(bad) == {"latent_T_days", "status", "duration_days", "ref_demand", "total_ref", "transaction_id", "season_state"}
+    # elapsed_days 는 D021(12-03)에서 금지 목록에 추가 — 생성기 정의가 관측 기준일 − 등록일(관측 창 길이)
+    assert set(bad) == {"latent_T_days", "status", "duration_days", "ref_demand", "total_ref", "transaction_id", "season_state", "elapsed_days"}
     assert S.forbidden_columns(cols, allow_ids=True) == [c for c in bad if c != "transaction_id"]
     with pytest.raises(ValueError):
         S.assert_no_leakage(["list_price_krw", "latent_mult_total"])
-    S.assert_no_leakage(["list_price_krw", "category_code", "elapsed_days", "total"])   # 통과
+    S.assert_no_leakage(["list_price_krw", "category_code", "total"])   # 통과
 
 
 def test_train_group_stat_default_and_min_n():

@@ -28,6 +28,7 @@ FORBIDDEN_PATTERNS: tuple[str, ...] = (r"^latent_", r"^ref_", r"^total_ref$")
 OUTCOME_COLUMNS: frozenset[str] = frozenset({
     "status", "observed_at", "quantity_sold", "sold_price_krw", "channel_fee_krw", "shipping_cost_krw",
     "duration_days", "censored", "recovery_rate", "season_state",
+    "elapsed_days",   # D021(12-03) 추가: 생성기 정의가 "관측 기준일 − 등록일"(src/data/synth.py) = 관측 창 길이. 보유 기간이 아니며 등록 시점엔 모름.
 })
 #: 식별자 — 피처로 쓰면 과적합·누출(판매자 ID 는 D022 에서 타깃 인코딩할 때 train 으로만 만들어야 함).
 ID_COLUMNS: frozenset[str] = frozenset({"transaction_id", "product_id"})

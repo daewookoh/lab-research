@@ -39,7 +39,7 @@ test  = c ≤ 등록일 ≤ O − H   라벨: O 시점의 원래 라벨(sold →
 | 결과 | `status`, `observed_at`, `quantity_sold`, `sold_price_krw`, `channel_fee_krw`, `shipping_cost_krw`, `duration_days`, `censored`, `recovery_rate`, `season_state` | 등록 이후에 결정. 라벨·평가 전용. `season_state` 는 생성기의 시즌 정답 라벨(D011 노트)이라 금지 — 모델은 `listed_month` 에서 스스로 만들어야 함 |
 | 식별자 | `transaction_id`, `product_id` (`allow_ids=True` 로 허용 가능) | 과적합. `seller_id` 는 허용하되 타깃 인코딩은 as-of train 으로만 |
 
-v2_flat 54열 + `total` 에 적용하면 **금지 26열 / 허용 29열**(`split_check.txt` §D). 허용 열 중 주의할 것: `buy_price_krw`·`buy_date`·`acquisition_type` 은 판매기간 모델(과제 1)에선 등록 시점 정보라 허용이지만 매입가 산정(과제 2)에선 타깃이고, `channel`·`listed_price_krw` 는 운영자 결정이라 채널 추천 모델에선 타깃이다. 모델별 금지 열은 각 모델 스크립트가 `assert_no_leakage` 에 추가로 넘긴다.
+v2_flat 54열 + `total` 에 적용하면 **금지 26열 / 허용 29열**(`split_check.txt` §D). *(12-03 D021 개정: `elapsed_days` 를 결과 열에 추가 — 생성기 정의가 "관측 기준일 − 등록일" 인 관측 창 길이라 등록 시점에 모르는 값. 금지 27열 / 허용 28열. `research/2026-12-03/reg_linear.md` §1)* 허용 열 중 주의할 것: `buy_price_krw`·`buy_date`·`acquisition_type` 은 판매기간 모델(과제 1)에선 등록 시점 정보라 허용이지만 매입가 산정(과제 2)에선 타깃이고, `channel`·`listed_price_krw` 는 운영자 결정이라 채널 추천 모델에선 타깃이다. 모델별 금지 열은 각 모델 스크립트가 `assert_no_leakage` 에 추가로 넘긴다.
 
 ## 4. 점검 결과 (합성 v2)
 
