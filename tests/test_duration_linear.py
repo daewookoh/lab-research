@@ -113,3 +113,36 @@ def test_l2_shrinks_coefficients():
     m1 = DL.fit_linear_aft(df, SPEC, l2=200.0)
     assert np.linalg.norm(m1.fit.beta[1:]) < np.linalg.norm(m0.fit.beta[1:])
     assert m1.fit.coef("intercept") == pytest.approx(m0.fit.coef("intercept"), abs=0.5)
+
+
+def test_register_numeric_adds_transform_and_guards_leakage():
+    """D023: 외부 열(v0 항목 점수 등) 변환 등록 — 금지 원천 열은 거부, 같은 키를 다른 함수로 재등록하면 오류, 등록한 피처는 명세에서 그대로 쓰인다."""
+    df = _frame(500)
+    df["item_x"] = df.seller_years * 2.0
+    fn = lambda d: d.item_x.to_numpy(float)  # noqa: E731
+    DL.register_numeric("test_item_x", fn, ("item_x",))
+    DL.register_numeric("test_item_x", fn, ("item_x",))          # 같은 함수는 무시
+    with pytest.raises(ValueError):
+        DL.register_numeric("test_item_x", lambda d: d.item_x.to_numpy(float) + 1, ("item_x",))
+    with pytest.raises(ValueError):
+        DL.register_numeric("test_leak", lambda d: d.duration_days.to_numpy(float), ("duration_days",))
+    spec = DL.FeatureSpec(categorical=("channel",), numeric={"test_item_x": "test_item_x"})
+    m = DL.fit_linear_aft(df, spec)
+    assert "test_item_x" in m.fit.names
+    assert np.isfinite(m.predict_median(df)).all()
+    DL.NUMERIC_TRANSFORMS.pop("test_item_x")
+    DL._NUMERIC_SOURCES.pop("test_item_x")
+
+
+def test_permutation_importance_ranks_true_features_first():
+    """D023: 설계행렬 순열 중요도 — 참 효과가 있는 channel·condition_grade 가 효과 없는 수치보다 크고, 공선으로 빠진 그룹은 열 0·Δ 0."""
+    train, test = _frame(1500, seed=5), _frame(800, seed=6)
+    spec = DL.FeatureSpec(categorical=("condition_grade", "channel", "expiry_class"), numeric={"seller_years": "seller_years", "log_listing_qty": "log_listing_qty"})
+    m = DL.fit_linear_aft(train, spec)
+    from src.eval.metrics import duration_eval
+    imp = DL.permutation_importance(m, test, lambda pred, d: duration_eval(pred, d.time, d.event)["c_index"], n_repeats=3)
+    imp = imp.set_index("feature")
+    assert imp.loc["channel", "delta"] > imp.loc["log_listing_qty", "delta"] + 0.02
+    assert imp.loc["condition_grade", "delta"] > imp.loc["log_listing_qty", "delta"] + 0.02
+    assert imp.loc["expiry_class", "n_cols"] == 0 and imp.loc["expiry_class", "delta"] == 0.0     # 수준 1개 → 더미 없음
+    assert imp.loc["channel", "n_cols"] == 1 and abs(imp.loc["log_listing_qty", "delta"]) < 0.01

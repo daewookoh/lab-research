@@ -1,0 +1,109 @@
+# D023 피처 중요도 + 규칙 점수 6개 항목 대응 점검 — 2026-12-08 (전부 합성 데이터 v2 seed 20261118 + D012 등록 시점 v0 점수)
+거래 11980 / 등록일 2026-02-10 ~ 2026-11-17 / 관측 기준일 2026-11-18
+P1 (cutoff 2026-07-01, H=60): train 5104 (절단율 0.555) / test 4095 (절단율 0.371) ; 시세 결측(v0 missing_price) train 0.110 / test 0.102
+
+## 1. v0 항목 6개 — 읽는 입력(D006) 과 합성 v2 에서 맞추는 생성기 승수 (Spearman ρ, 전체 11,980 거래; 오라클 latent_* 열은 대조에만)
+  demand    sd 16.0 | ρ(항목, 의도 승수 = latent_mult_brand × latent_mult_season) -0.833 | ρ(항목, latent T) -0.289 | 단변량 AFT test C 0.604 (β/10점 -0.209)
+            읽는 것: brand.tier(.5) + 시즌 판정(.3) + search_index(.2, 결측→재배분) − n_listings 보정
+  velocity  sd 12.0 | ρ(항목, 의도 승수 = 소분류 기본 중앙값(생성기 leaves)) -0.352 | ρ(항목, latent T) -0.107 | 단변량 AFT test C 0.564 (β/10점 -0.059)
+            읽는 것: 같은 소분류 sold 중앙값 D_ref(≥5건, 없으면 중분류→사전값) + sold_count_30d·unit_count 보정
+  price     sd 31.6 | ρ(항목, 의도 승수 = latent_mult_price(등록가/시세 승수)) -0.309 | ρ(항목, latent T) -0.212 | 단변량 AFT test C 0.581 (β/10점 -0.081)
+            읽는 것: r = 시세 환산 중앙값 ÷ 정상가 → lin(r, .4, 1.0); 결측 50
+  residual  sd 13.1 | ρ(항목, 의도 승수 = latent_mult_grade) -0.873 | ρ(항목, latent T) +0.025 | 단변량 AFT test C 0.492 (β/10점 -0.013)
+            읽는 것: 잔여기한(.4) + 상태등급(.3) + 포장(.15) + 보유기간(.15)
+  channel   sd 11.9 | ρ(항목, 의도 승수 = latent_mult_channel(실제 등록 채널 승수)) -0.015 | ρ(항목, latent T) -0.009 | 단변량 AFT test C 0.506 (β/10점 -0.038)
+            읽는 것: 허용 채널 중 적합도 최댓값(등급×채널 표 + 수량·부피·판매자 회피) — 실제 등록 채널이 아님
+  logistics sd 14.2 | ρ(항목, 의도 승수 = (생성기에 대응 승수 없음) latent_mult_total) +0.007 | ρ(항목, latent T) +0.062 | 단변량 AFT test C 0.505 (β/10점 +0.093)
+            읽는 것: 가치밀도(.45: 정상가÷예상 배송비) + 부피 등급(.25) + 수거 권역(.3)
+  v0 총점: ρ(총점, latent T) -0.243 (D012 −.243 재현) ; 시즌 판정 season_v0 = 생성기 season_state 일치율 1.000 (생성기가 score_v0.season_state 를 재사용 — 합성의 동어반복) ; recommended_channel = 실제 채널 일치율 0.247 (D013 Top-1 .255)
+  소분류 교란 진단 — ρ(항목, 소분류 기본 중앙값) / 소분류 안에서의 ρ(항목, latent T) 평균(30 소분류):
+    demand    ρ(기본 중앙값) -0.022 | 소분류 안 ρ(latent T) -0.271
+    velocity  ρ(기본 중앙값) -0.352 | 소분류 안 ρ(latent T) +0.013
+    price     ρ(기본 중앙값) -0.002 | 소분류 안 ρ(latent T) -0.223
+    residual  ρ(기본 중앙값) +0.178 | 소분류 안 ρ(latent T) -0.042
+    channel   ρ(기본 중앙값) +0.084 | 소분류 안 ρ(latent T) -0.041
+    logistics ρ(기본 중앙값) +0.129 | 소분류 안 ρ(latent T) +0.003
+  expiry_class 별 residual 평균 / 소분류 기본 중앙값: long 89점/45일(n 2372), medium 80점/30일(n 2359), none 90점/58일(n 7024), short 82점/14일(n 225) — 기한 없는 소분류(의류·공구)가 잔여기한 100점이면서 기본 판매기간이 가장 길어(58일) residual 점수가 높을수록 느린 쪽으로 교란
+  → 등급(residual ρ −.87)·브랜드×시즌(demand ρ −.83) 은 항목이 생성기 승수를 거의 그대로 읽고, price 는 −.31(r 의 정의가 '시세/정상가' 라 '등록가/시세' 승수와 반만 겹침), channel 은 −.02(추천 채널 적합도이지 실제 채널이 아님), velocity 는 소분류 수준만, logistics 는 생성기에 대응 승수가 없어 정의상 0 근처.
+
+## 2. 선형 AFT(15) 에 항목을 하나씩 더함 — P1 test (ΔC = 더한 모델 − 15 피처, Δloglik train)
+  기준 선형 AFT(15): C 0.731 | sold ±20% 0.176 | ECE60 순 0.048 / CIF 0.052 | σ 0.86 | loglik -3946.6
+    + item_demand                    C 0.738 | sold ±20% 0.193 | ECE60 순 0.023 / CIF 0.068 | σ 0.85 | ΔC +0.007 Δloglik +19.5
+    + item_velocity                  C 0.731 | sold ±20% 0.176 | ECE60 순 0.055 / CIF 0.047 | σ 0.85 | ΔC -0.000 Δloglik +3.5
+    + item_price                     C 0.741 | sold ±20% 0.179 | ECE60 순 0.051 / CIF 0.048 | σ 0.83 | ΔC +0.010 Δloglik +80.3
+    + item_residual                  C 0.730 | sold ±20% 0.176 | ECE60 순 0.050 / CIF 0.051 | σ 0.85 | ΔC -0.001 Δloglik +0.5
+    + item_channel                   C 0.731 | sold ±20% 0.179 | ECE60 순 0.048 / CIF 0.051 | σ 0.85 | ΔC -0.000 Δloglik +1.4
+    + item_logistics                 C 0.731 | sold ±20% 0.178 | ECE60 순 0.048 / CIF 0.049 | σ 0.86 | ΔC -0.000 Δloglik +0.3
+    + 6 항목 전부                        C 0.746 | sold ±20% 0.191 | ECE60 순 0.032 / CIF 0.063 | σ 0.83 | ΔC +0.015 Δloglik +106.8
+    + v0 총점                          C 0.743 | sold ±20% 0.188 | ECE60 순 0.051 / CIF 0.048 | σ 0.83 | ΔC +0.012 Δloglik +96.4
+    + log 시세/정상가(r) + 결측더미           C 0.743 | sold ±20% 0.178 | ECE60 순 0.053 / CIF 0.046 | σ 0.83 | ΔC +0.012 Δloglik +84.4
+    + log 등록가/시세 + 결측더미              C 0.743 | sold ±20% 0.175 | ECE60 순 0.052 / CIF 0.045 | σ 0.83 | ΔC +0.012 Δloglik +90.2
+    + season_v0(D027 미리보기)           C 0.742 | sold ±20% 0.225 | ECE60 순 0.043 / CIF 0.131 | σ 0.84 | ΔC +0.011 Δloglik +59.5
+    + r + season_v0                  C 0.753 | sold ±20% 0.226 | ECE60 순 0.044 / CIF 0.126 | σ 0.82 | ΔC +0.022 Δloglik +151.9
+    + 6 항목 + r + season_v0           C 0.752 | sold ±20% 0.219 | ECE60 순 0.040 / CIF 0.122 | σ 0.81 | ΔC +0.021 Δloglik +156.7
+  오라클 승수 천장 C 0.775 (D021 .775). 천장 − 15 피처 = +0.044 중 r 이 +0.012, season_v0 가 +0.011, 둘 다 +0.022
+  ΔC 짝 클러스터 부트스트랩 95% CI (200회, 판매자 클러스터):
+    + item_price                     ΔC +0.010 [+0.006, +0.013]
+    + 6 항목 전부                        ΔC +0.015 [+0.011, +0.019]
+    + log 시세/정상가(r) + 결측더미           ΔC +0.012 [+0.008, +0.015]
+    + season_v0(D027 미리보기)           ΔC +0.011 [+0.006, +0.016]
+    + r + season_v0                  ΔC +0.022 [+0.014, +0.027]
+
+## 3. item_price 가설 — 시세 열을 넣으면 브랜드 계수가 생성기 값으로 돌아오는가 (P1 train 계수, exp(β) 기준 수준 mid 대비)
+    브랜드          생성기              15 피처       + item_price            + log r       + log 등록가/시세    + 6 항목+r+season
+    major          0.80                0.747              0.807              0.807              0.812              0.770
+    minor          1.20                1.369              1.278              1.261              1.264              1.328
+    unbranded      1.40                1.768              1.529              1.467              1.461              1.608
+    unknown        1.30                1.300              1.233              1.226              1.230              1.301
+    |log(추정/진실)| 중앙값: 15 피처 0.100, + item_price 0.058, + log r 0.048, + log 등록가/시세 0.048, + 6 항목+r+season 0.070
+    15 피처              σ 0.855 | log_price_ratio β/단위 +0.736(z +9.0)
+    + item_price       σ 0.834 | log_price_ratio β/단위 +0.715(z +8.9) | v0_price β/단위 -0.076(z -12.7)
+    + log r            σ 0.833 | log_price_ratio β/단위 +0.716(z +9.0) | log_market_ratio β/단위 -0.684(z -13.0)
+    + log 등록가/시세       σ 0.832 | log_price_ratio β/단위 +0.077(z +0.8) | log_listed_over_market β/단위 +0.713(z +13.4)
+    + 6 항목+r+season    σ 0.814 | log_price_ratio β/단위 +0.730(z +9.3) | log_market_ratio β/단위 -0.464(z -3.9) | v0_price β/단위 -0.030(z -2.2)
+  생성기: log T 에 +1.0·log(등록가/시세) − 1.0·log(.8). 15 피처의 log(등록가/정상가) β .74 는 정상가≠시세 때문에 약화된 값(D021). r 을 넣으면 log(등록가/시세) = log(등록가/정상가) − log r 이므로 두 β 가 (+1, −1) 에 가까워져야 함. v0 r 은 합성 시세 테이블(노이즈·결측 10%)에서 읽은 값이라 latent_market_ratio_r 과 Spearman 0.720 만 맞는다.
+
+## 4. 중요도 — 같은 P1 test 에서 4가지 방법 (ΔC = 하락량, 클수록 중요; 순열 3회 평균)
+  GBM(D022 탐색 파라미터, TE 없음) P1 test C 0.723 (D022 .714~.723) ; 선형 AFT(15) C 0.731
+  (소요 61초) 피처             순열·선형   순열·GBM   ablation·선형   ablation·GBM
+    channel              +0.113     +0.112     +0.076          +0.080
+    category_code        +0.055     +0.058     +0.001          -0.008
+    brand_tier           +0.051     +0.043     +0.027          +0.026
+    log_price_ratio      +0.017     +0.005     +0.008          +0.004
+    condition_grade      +0.017     +0.004     +0.003          +0.001
+    seller_region        +0.002     +0.001     +0.000          -0.000
+    size_class           +0.002     -0.000     -0.000          -0.000
+    log_listing_qty      +0.001     +0.000     +0.000          +0.000
+    seller_years         +0.001     +0.000     +0.000          +0.000
+    listed_month         +0.000     +0.000     +0.000          -0.001
+    expiry_class         +0.000     +0.000     +0.000          +nan
+    log1p_holding_days   -0.000     -0.000     -0.000          +0.000
+    packaging_state      -0.000     +0.000     -0.000          -0.000
+    log_list_price       -0.000     -0.000     -0.000          -0.000
+    seller_type          -0.001     -0.000     -0.001          +0.000
+  (GBM 순열은 D022 §6 과 같이 피처 프레임 단위 — interval_start 는 예측 시 구간마다 붙는 기저 위험이라 섞지 않음)
+  순위 상관(Spearman, expiry_class 제외): perm_linear~perm_gbm 0.91, perm_linear~ablation_linear 0.86, perm_gbm~ablation_gbm 0.41, ablation_linear~ablation_gbm 0.59
+  category_code: 순열 선형 +0.055 / 순열 GBM +0.058 / ablation 선형 +0.001 / ablation GBM -0.008
+  → 소분류가 '방법' 에 따라 다른 것이지 '모델' 에 따라 다른 게 아니다. 순열은 소분류를 다른 행의 값으로 바꾸므로 수준(기본 중앙값 14~75일)이 통째로 틀려 C 가 크게 떨어지고, ablation 은 소분류 없이 재학습하면 절편·브랜드·채널 더미가 소분류의 평균 수준을 흡수해 순위가 거의 유지된다. 즉 소분류는 '다른 피처로 대체 가능한 수준 정보' — 보고서에선 순열(모델이 실제로 의존)·ablation(없으면 잃는 것) 을 같이 적고, 규칙 점수와의 대응엔 ablation 을 쓴다.
+
+## 5. 항목 ↔ 모델 피처 대응 (측정값은 위 §1·§2·§4)
+    항목       현행 가중치  대응 피처(15 중)                                          ablation·선형(대표 피처)  단변량 C   15 피처 위 ΔC
+    demand    0.2          brand_tier, listed_month(→ season_v0), [search_index 없음] +0.027                   0.604      +0.007
+    velocity  0.2          category_code(소분류 수준), [sold_count_30d 없음]               +0.001                   0.564      -0.000
+    price     0.2          log_price_ratio(등록가/정상가) — 시세 r 은 모델에 없음                 +0.008                   0.581      +0.010
+    residual  0.2          condition_grade, packaging_state, log1p_holding_days, expiry_class(공선) +0.003                   0.492      -0.001
+    channel   0.1          channel(실제 등록 채널) — 항목은 추천 채널 적합도                        +0.076                   0.506      -0.000
+    logistics 0.1          size_class, seller_region, log_list_price                +0.000                   0.505      -0.000
+
+## 6. v0 가중치 재배분 — 항목 6개(10점 단위)로 AFT 적합(P1 train) → 함의 가중치 vs 현행 .2/.2/.2/.2/.1/.1
+    항목       β/10점   z      sd/10   표준화 효과(−β·sd)   함의 가중치   현행
+    demand    -0.174  -15.0   1.61    +0.279              0.41        0.2
+    velocity  -0.066   -5.7   1.47    +0.098              0.14        0.2
+    price     -0.072  -11.2   3.17    +0.230              0.34        0.2
+    residual  +0.116   +4.6   1.10    -0.128              0.00        0.2
+    channel   -0.063   -2.8   1.16    +0.074              0.11        0.1
+    logistics +0.075   +5.8   1.40    -0.105              0.00        0.1
+  v0 총점(현행 가중치) AFT: C 0.595 | sold ±20% 0.162 | ECE60 순 0.058 / CIF 0.041 | σ 1.10 ; 항목 6개 자유 AFT: C 0.631 | sold ±20% 0.183 | ECE60 순 0.035 / CIF 0.054 | σ 1.06 ; 함의 가중치로 다시 합한 총점의 C 0.614 (순위만) ; 선형 AFT(15) 0.731
+  → 함의 가중치는 합성 v2 의 승수 구조(채널 .3~1.3 이 가장 크지만 v0 channel 항목은 그걸 못 읽음) 를 반영한 숫자이지 운영 근거가 아니다. 실데이터에서 같은 절차로 다시 구해 D006 §0 가중치의 교체 후보로 쓴다. 항목 점수의 부호가 음(점수 높을수록 느림)인 항목은 0 으로 자른다.
+
+소요 153초. 그림: fig1_importance_methods.png, fig2_add_one.png, fig3_brand_coef.png ; 표 importance_table.csv, add_one_table.csv

@@ -29,7 +29,7 @@ from src.eval.split import assert_no_leakage
 from src.eval.survival import FitResult, ols
 
 __all__ = ["FeatureSpec", "DEFAULT_SPEC", "MODEL_FORBIDDEN", "Encoder", "fit_encoder", "build_design",
-           "fit_aft", "LinearAFT", "fit_linear_aft", "fit_sold_only_ols"]
+           "fit_aft", "LinearAFT", "fit_linear_aft", "fit_sold_only_ols", "register_numeric", "permutation_importance"]
 
 #: 이 모델의 추가 금지 열(D014 §3 목록에 더함). `elapsed_days` 는 생성기의 "등록일 → 스냅샷일" 일수 = 관측 창 길이라 등록 시점엔 모른다.
 #: `buy_date`·`acquired_date`·`listed_date` 는 날짜 자체 대신 파생 수치(보유일수·등록월)로만 쓴다.
@@ -95,6 +95,18 @@ _NUMERIC_SOURCES = {
     "log_list_price": ("list_price_krw",), "log_price_ratio": ("listed_price_krw", "list_price_krw"),
     "log_listing_qty": ("listing_quantity",), "log1p_holding_days": ("listed_date", "acquired_date"), "seller_years": ("seller_years",),
 }
+
+
+def register_numeric(key: str, fn, sources: tuple[str, ...]) -> None:
+    """수치 변환을 추가 등록한다(D023: v0 항목 점수·시세 비율 등 외부 열). `sources` 는 변환이 읽는 원천 열 — 누출 검사(D014 §3)를 거친다.
+
+    같은 키를 다른 함수로 다시 등록하면 오류(점검 스크립트끼리 정의가 엇갈리는 것을 막기 위해). 같은 함수면 무시.
+    """
+    if key in NUMERIC_TRANSFORMS and NUMERIC_TRANSFORMS[key] is not fn:
+        raise ValueError(f"수치 변환 {key} 는 이미 다른 함수로 등록돼 있음")
+    assert_no_leakage(sources)
+    NUMERIC_TRANSFORMS[key] = fn
+    _NUMERIC_SOURCES[key] = tuple(sources)
 
 
 @dataclass
@@ -297,6 +309,32 @@ def fit_linear_aft(train: pd.DataFrame, spec: FeatureSpec = DEFAULT_SPEC, l2: fl
     X = build_design(train, enc)
     fit = fit_aft(X, train[time_col].to_numpy(), train[event_col].to_numpy(), enc.names, l2=l2)
     return LinearAFT(enc=enc, fit=fit, l2=l2)
+
+
+def permutation_importance(model: LinearAFT, df: pd.DataFrame, metric, n_repeats: int = 3, seed: int = 0) -> pd.DataFrame:
+    """순열 중요도(D023): 설계행렬에서 피처 그룹(범주면 더미 열 전부, 수치면 그 열)을 **같은 순열**로 섞고 metric(pred_median, df) 하락을 잰다.
+
+    D022 `GBMHazard.feature_importance` 와 같은 정의(피처 단위 섞기, 평균·표준편차)라 두 모델을 같은 test 에서 비교할 수 있다.
+    공선으로 빠진 열만 있는 그룹(예: 합성 v2 의 expiry_class)은 설계행렬에 열이 없어 Δ 0 — `n_cols` 0 으로 표시.
+    """
+    rng = np.random.default_rng(seed)
+    X = model.design(df)
+    names = model.enc.names
+    base = float(metric(np.exp(X @ model.fit.beta), df))
+    rows = []
+    for feat in model.enc.spec.names:
+        cols = [j for j, n in enumerate(names) if n == feat or n.startswith(feat + "=")]
+        vals = []
+        for _ in range(n_repeats):
+            if not cols:
+                vals.append(0.0)
+                continue
+            Xp = X.copy()
+            perm = rng.permutation(len(df))
+            Xp[:, cols] = X[perm][:, cols]
+            vals.append(base - float(metric(np.exp(Xp @ model.fit.beta), df)))
+        rows.append({"feature": feat, "delta": float(np.mean(vals)), "sd": float(np.std(vals)), "n_cols": len(cols)})
+    return pd.DataFrame(rows).sort_values("delta", ascending=False).reset_index(drop=True)
 
 
 def fit_sold_only_ols(train: pd.DataFrame, spec: FeatureSpec = DEFAULT_SPEC, time_col: str = "time",
