@@ -1,0 +1,101 @@
+# D027 시즌성 피처 설계 점검 — 2026-12-11 (전부 합성 데이터 v2 seed 20261118 + D012 등록 시점 season_v0 대조)
+거래 11980 / 등록일 2026-02-10 ~ 2026-11-17 (280 일, 10 개 달) / 관측 기준일 2026-11-18
+
+## 1. 시간 분할에서 등록월 겹침 — 현행 listed_month 더미(DEFAULT_SPEC)가 test 에서 쓰이는가
+P1 (cutoff 2026-07-01, H=60): train 5104 등록월 ['02', '03', '04', '05', '06'] / test 4095 등록월 ['07', '08', '09'] / test 행 중 train 에 있는 달 0.000
+롤링 P2 (H=60):
+  cutoff 2026-05-01: train 달 [02,03,04] → test 달 [05,06,07,08,09] ; test 행 중 train 에 있는 달 0.000
+  cutoff 2026-06-01: train 달 [02,03,04,05] → test 달 [06,07,08,09] ; test 행 중 train 에 있는 달 0.000
+  cutoff 2026-07-01: train 달 [02,03,04,05,06] → test 달 [07,08,09] ; test 행 중 train 에 있는 달 0.000
+  cutoff 2026-08-01: train 달 [02,03,04,05,06,07] → test 달 [08,09] ; test 행 중 train 에 있는 달 0.000
+→ 등록일 범위가 1년 미만이고 시간 분할은 미래 달을 test 로 두므로, 달 더미(listed_month·s_month)와 train 추정 (소분류, 달) 지수는 test 에서 전부 기준 수준(0) 이다.
+  D021·D022·D023 의 '15 피처' 중 listed_month 는 test 예측에 기여한 적이 없다(train 적합에만 쓰임) → 아래 §4 에서 빼고 비교.
+
+## 2. A·B 층 피처 분포 + 생성기 오라클 대조 (전체 11,980)
+s_season_state == 생성기 season_state 일치율 1.000 ; == D012 season_v0 일치율 1.000 (셋 다 score_v0.season_state 를 재사용 — 합성에선 동어반복, 실데이터에선 '가정 표' 가 된다)
+시즌 유형(signature) × 소분류 수 × 거래 수:
+  holiday                      소분류  7 거래  3352
+  none                         소분류  8 거래  2964
+  summer|winter                소분류  4 거래  1493
+  winter                       소분류  2 거래  1170
+  school                       소분류  2 거래   768
+  spring_fall                  소분류  2 거래   683
+  spring_fall|summer           소분류  1 거래   549
+  spring_fall|summer|winter    소분류  2 거래   475
+  school|summer|winter         소분류  1 거래   282
+  holiday|summer               소분류  1 거래   244
+등록월 × s_season_state (행 비율):
+  02: in_season 0.34 near_season 0.50 neutral 0.16 off_season 0.00  (n 515)
+  03: in_season 0.23 near_season 0.00 neutral 0.32 off_season 0.46  (n 1007)
+  04: in_season 0.11 near_season 0.29 neutral 0.29 off_season 0.32  (n 1179)
+  05: in_season 0.12 near_season 0.27 neutral 0.28 off_season 0.33  (n 1323)
+  06: in_season 0.21 near_season 0.19 neutral 0.24 off_season 0.36  (n 1080)
+  07: in_season 0.14 near_season 0.61 neutral 0.20 off_season 0.05  (n 1675)
+  08: in_season 0.18 near_season 0.55 neutral 0.23 off_season 0.04  (n 1574)
+  09: in_season 0.28 near_season 0.42 neutral 0.25 off_season 0.05  (n 1380)
+  10: in_season 0.30 near_season 0.42 neutral 0.24 off_season 0.04  (n 1396)
+  11: in_season 0.22 near_season 0.50 neutral 0.25 off_season 0.03  (n 851)
+s_months_to_season 분포(시즌 있는 소분류만): 0:2434, 1:2656, 2:1973, 3:550, 4:490, 5:404, 6:357, 7:78, 8:74
+s_holiday_window: {'none': 9764, 'pre_chuseok': 2177, 'pre_seollal': 39} ; s_school_window yes 0.220 ; s_year_end yes 0 (등록일이 2~11월이라 pre_seollal·12월 거의 없음 — 실데이터 1년치 전엔 평가 불가)
+s_days_to_chuseok 범위 0~354 ; s_days_to_seollal 범위 0~354
+생성기 승수 대조 — s_season_state 별 latent_mult_season 중앙값(params_v2 season 승수와 같아야 함):
+  in_season    n  2434 latent_mult_season 중앙값 0.70 (params 0.70) ; latent T 중앙값 44.4일
+  near_season  n  4629 latent_mult_season 중앙값 0.90 (params 0.90) ; latent T 중앙값 48.1일
+  neutral      n  2964 latent_mult_season 중앙값 1.00 (params 1.00) ; latent T 중앙값 32.8일
+  off_season   n  1953 latent_mult_season 중앙값 1.50 (params 1.50) ; latent T 중앙값 69.1일
+s_months_to_season 별 latent_mult_season 평균(시즌 있는 소분류): 0:0.70, 1:0.90, 2:0.90, 3:1.50, 4:1.50, 5:1.50, 6:1.50, 7:1.50, 8:1.50
+명절·신학기 창은 생성기에 없음 → 합성에서 독립 효과 0 이 정답 (latent_mult_season 평균: none 0.999, pre_chuseok 0.909, pre_seollal 0.821)
+
+## 3. C 층 CategoryMonthIndex — 전체 데이터 적합(진단, 평가 아님) 의 승수 복원 + 분할 train 적합의 test 커버리지
+  key=s_season_signature   칸  69 (n≥20) ; 지수 vs −(평균 log 승수 − 키 평균) Spearman 0.783 / Pearson 0.797 / 기울기 0.29 ; 지수 범위 -0.272~+0.132
+    school                       04 n   62 index -0.272 truth -0.379
+    school                       05 n   43 index -0.243 truth -0.379
+    holiday                      06 n  234 index -0.211 truth -0.397
+    spring_fall                  06 n   49 index -0.169 truth -0.582
+    winter                       03 n   74 index -0.151 truth -0.312
+    summer|winter                03 n  122 index -0.142 truth -0.533
+  key=category_code        칸 163 (n≥20) ; 지수 vs −(평균 log 승수 − 키 평균) Spearman 0.607 / Pearson 0.619 / 기울기 0.17 ; 지수 범위 -0.231~+0.127
+  (60일 판매율 로그비는 log T 승수의 선형 함수가 아니라 Spearman 으로만 본다; 전체 적합은 train/test 가 섞여 있어 성능 평가에 쓰지 않음)
+  P1 train 적합: 칸 26 ; train 커버리지 0.646 / **test 커버리지 0.000** (§1 과 같은 이유)
+  롤링 cutoff 2026-05-01: 칸  8 test 커버리지 0.000
+  롤링 cutoff 2026-06-01: 칸 16 test 커버리지 0.000
+  롤링 cutoff 2026-07-01: 칸 26 test 커버리지 0.000
+  롤링 cutoff 2026-08-01: 칸 35 test 커버리지 0.000
+→ C 층은 등록 이력이 12개월 이상 쌓인 뒤에야(같은 달을 전년도에 본 뒤) test 에 값이 생긴다. 합성 v2 로는 평가 불가 — 실데이터 또는 v2.1(2년치) 필요.
+
+## 4. 선형 AFT P1(cutoff 2026-07-01, H=60) — 시즌 피처 교체 미리보기 (D028 본 비교의 사전값; GBM 은 D028)
+  base 15 (listed_month 포함, D021)              열  69 | C 0.731 | sold ±20% 0.176 | ECE60 순 0.048 / CIF 0.052 | σ 0.855 | loglik -3946.6 (0s)
+  14 (listed_month 제외)                         열  65 | C 0.731 | sold ±20% 0.166 | ECE60 순 0.063 / CIF 0.043 | σ 0.859 | loglik -3952.8 (0s)
+  14 + s_month(달 더미, =15)                      열  69 | C 0.731 | sold ±20% 0.176 | ECE60 순 0.048 / CIF 0.052 | σ 0.855 | loglik -3946.6 (0s)
+  14 + s_quarter                               열  66 | C 0.731 | sold ±20% 0.167 | ECE60 순 0.063 / CIF 0.043 | σ 0.859 | loglik -3952.8 (1s)
+  14 + s_month_sin/cos                         열  67 | C 0.731 | sold ±20% 0.212 | ECE60 순 0.044 / CIF 0.127 | σ 0.854 | loglik -3949.4 (1s)
+  14 + s_season_state (B)                      열  67 | C 0.743 | sold ±20% 0.215 | ECE60 순 0.022 / CIF 0.107 | σ 0.845 | loglik -3890.4 (1s)
+  14 + s_months_to_season (B 수치)               열  66 | C 0.743 | sold ±20% 0.210 | ECE60 순 0.023 / CIF 0.089 | σ 0.846 | loglik -3911.6 (0s)
+  14 + s_season_state + s_months_to_season     열  68 | C 0.743 | sold ±20% 0.215 | ECE60 순 0.023 / CIF 0.106 | σ 0.845 | loglik -3890.4 (0s)
+  14 + 명절·신학기 창 (A)                            열  68 | C 0.732 | sold ±20% 0.193 | ECE60 순 0.023 / CIF 0.090 | σ 0.855 | loglik -3949.9 (0s)
+  14 + A + B 전부                                열  71 | C 0.744 | sold ±20% 0.217 | ECE60 순 0.064 / CIF 0.152 | σ 0.839 | loglik -3887.4 (0s)
+  14 + s_season_state + s_cm_index (B + C)     열  68 | C 0.743 | sold ±20% 0.209 | ECE60 순 0.017 / CIF 0.095 | σ 0.843 | loglik -3889.1 (0s)
+  15 + s_season_state (D023 미리보기 재현)           열  71 | C 0.742 | sold ±20% 0.225 | ECE60 순 0.043 / CIF 0.131 | σ 0.840 | loglik -3887.1 (0s)
+  s_season_state 계수(기준 off_season; 생성기 log 승수 = log(mult/mult_ref)); 공선으로 제외된 열 ['expiry_class=long', 'expiry_class=medium', 'expiry_class=short', 's_season_state=neutral']:
+    in_season    β -0.705 (SE 0.064)  생성기 -0.762
+    near_season  β -0.550 (SE 0.068)  생성기 -0.511
+    neutral      (제외 — neutral ⇔ 시즌 없는 소분류 = 소분류 더미의 선형결합)
+  s_months_to_season β(표준화) +0.287 (SE 0.031) — 양수 = 제철이 멀수록 느림
+  A 층 계수(생성기에 없는 효과 — 0 근처가 정답): s_holiday_window=pre_seollal +0.034±0.159 ; s_school_window=yes -0.124±0.054 ; s_days_to_chuseok +0.049±0.024
+  ΔC 짝 클러스터 부트스트랩 95% CI (200회, 판매자 클러스터):
+    [14 (listed_month 제외)] − [base 15 (listed_month 포함, D021)] ΔC -0.000 [-0.001, +0.000]
+    [14 + s_season_state (B)] − [14 (listed_month 제외)] ΔC +0.012 [+0.008, +0.016]
+    [14 + s_months_to_season (B 수치)] − [14 (listed_month 제외)] ΔC +0.012 [+0.009, +0.016]
+    [14 + 명절·신학기 창 (A)] − [14 (listed_month 제외)] ΔC +0.001 [-0.001, +0.002]
+    [14 + A + B 전부] − [14 + s_season_state (B)] ΔC +0.001 [-0.000, +0.001]
+    [14 + s_season_state (B)] − [base 15 (listed_month 포함, D021)] ΔC +0.012 [+0.007, +0.016]
+
+## 5. P2 롤링 4 fold (H=60) 미리보기 — C
+  cutoff 2026-05-01 (train 2701 / test 6498): base 15 0.720 | 14 0.719 | 14 + s_season_state 0.735 | 14 + s_months_to_season 0.731 | 14 + A + B 전부 0.735
+  cutoff 2026-06-01 (train 4024 / test 5175): base 15 0.731 | 14 0.731 | 14 + s_season_state 0.744 | 14 + s_months_to_season 0.742 | 14 + A + B 전부 0.743
+  cutoff 2026-07-01 (train 5104 / test 4095): base 15 0.731 | 14 0.731 | 14 + s_season_state 0.743 | 14 + s_months_to_season 0.743 | 14 + A + B 전부 0.744
+  cutoff 2026-08-01 (train 6779 / test 2420): base 15 0.730 | 14 0.731 | 14 + s_season_state 0.742 | 14 + s_months_to_season 0.741 | 14 + A + B 전부 0.742
+  평균: base 15 0.728 | 14 0.728 | 14 + s_season_state 0.741 | 14 + s_months_to_season 0.739 | 14 + A + B 전부 0.741
+  B(s_season_state) > 15: 4/4 ; B > 14: 4/4 ; A+B > B: 2/4
+
+소요 108초. 그림: fig1_month_coverage.png, fig2_add_one.png, fig3_rolling.png ; 표: add_one_table.csv, paired_ci_table.csv, rolling_table.csv, cm_index_table.csv
