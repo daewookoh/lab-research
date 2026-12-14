@@ -28,8 +28,9 @@ from scipy import optimize, stats
 from src.eval.split import assert_no_leakage
 from src.eval.survival import FitResult, ols
 
-__all__ = ["FeatureSpec", "DEFAULT_SPEC", "MODEL_FORBIDDEN", "Encoder", "fit_encoder", "build_design",
-           "fit_aft", "LinearAFT", "fit_linear_aft", "fit_sold_only_ols", "register_numeric", "permutation_importance"]
+__all__ = ["FeatureSpec", "DEFAULT_SPEC", "SPEC_D021", "SEASON_SPEC", "SEASON_COLUMNS", "MODEL_FORBIDDEN", "Encoder", "fit_encoder",
+           "build_design", "ensure_season", "fit_aft", "LinearAFT", "fit_linear_aft", "fit_sold_only_ols", "register_numeric",
+           "permutation_importance"]
 
 #: 이 모델의 추가 금지 열(D014 §3 목록에 더함). `elapsed_days` 는 생성기의 "등록일 → 스냅샷일" 일수 = 관측 창 길이라 등록 시점엔 모른다.
 #: `buy_date`·`acquired_date`·`listed_date` 는 날짜 자체 대신 파생 수치(보유일수·등록월)로만 쓴다.
@@ -74,26 +75,63 @@ def _seller_years(df: pd.DataFrame) -> np.ndarray:
     return df.seller_years.to_numpy(float)
 
 
+#: D027 B 층 시즌 피처 열(등록일 × 소분류 seasonality 표에서 학습 없이 정해짐). df 에 없으면 `ensure_season` 이 붙인다.
+SEASON_COLUMNS: tuple[str, ...] = ("s_season_state", "s_months_to_season")
+
+
+def ensure_season(df: pd.DataFrame) -> pd.DataFrame:
+    """`s_season_state`·`s_months_to_season` 가 없으면 `features.season.season_state_features` 로 붙여서 돌려준다(있으면 그대로).
+
+    등록일(listed_date)·소분류(category_code) 만 읽으므로 등록 시점 정보(D014 §3 통과). 열 이름 `s_` 접두사는 생성기 오라클 열 `season_state` 와 구분.
+    """
+    if all(c in df.columns for c in SEASON_COLUMNS):
+        return df
+    from src.features.season import season_state_features     # 지연 import(features → eval.survival, 순환 없음)
+    b = season_state_features(df["category_code"], df["listed_date"])
+    out = df.copy()
+    for c in SEASON_COLUMNS:
+        if c not in out.columns:
+            out[c] = b[c].to_numpy()
+    return out
+
+
+def _s_months_to_season(df: pd.DataFrame) -> np.ndarray:
+    """다음 제철 달까지 개월 수(0~11, 시즌 없는 소분류는 6) — D027 B 층 수치판. 표준화는 인코더가 한다."""
+    return ensure_season(df).s_months_to_season.to_numpy(float)
+
+
 NUMERIC_TRANSFORMS = {
     "log_list_price": _log_list_price,
     "log_price_ratio": _log_price_ratio,
     "log_listing_qty": _log_listing_qty,
     "log1p_holding_days": _log1p_holding_days,
     "seller_years": _seller_years,
+    "s_months_to_season": _s_months_to_season,
 }
 
-#: 기본 명세: 범주 10 + 수치 5 = 15 피처(12-02 노트 계획 "≤ 15"). 열 모두 등록 시점 정보. `listed_month` 는 시즌 더미(D027 전 임시).
-DEFAULT_SPEC = FeatureSpec(
+#: D021 명세: 범주 10 + 수치 5 = 15 피처. `listed_month` 는 시즌 더미였으나 D027 §1 에서 시간 분할 test 에 기여한 적이 없음이 확인됨(등록 이력 1년 미만).
+SPEC_D021 = FeatureSpec(
     categorical=("category_code", "brand_tier", "condition_grade", "packaging_state", "size_class", "expiry_class",
                  "channel", "seller_type", "seller_region", "listed_month"),
     numeric={"log_list_price": "log_list_price", "log_price_ratio": "log_price_ratio", "log_listing_qty": "log_listing_qty",
              "log1p_holding_days": "log1p_holding_days", "seller_years": "seller_years"},
 )
 
+#: D028 시즌 명세(D027 §6 제안): 14(`listed_month` 제거) + `s_season_state`(범주) + `s_months_to_season`(수치) = 16 피처.
+#: 두 시즌 열은 df 에 없으면 fit_encoder/build_design 이 `ensure_season` 으로 붙인다.
+SEASON_SPEC = FeatureSpec(
+    categorical=tuple(c for c in SPEC_D021.categorical if c != "listed_month") + ("s_season_state",),
+    numeric={**SPEC_D021.numeric, "s_months_to_season": "s_months_to_season"},
+)
+
+#: 기본 명세. D028(12-14) 결과로 교체 여부를 결정 — 연구책임자 승인(12-11 질문 12) 전까지는 D021 명세를 유지한다.
+DEFAULT_SPEC = SPEC_D021
+
 #: 각 수치 피처가 읽는 원천 열(누출 검사용).
 _NUMERIC_SOURCES = {
     "log_list_price": ("list_price_krw",), "log_price_ratio": ("listed_price_krw", "list_price_krw"),
     "log_listing_qty": ("listing_quantity",), "log1p_holding_days": ("listed_date", "acquired_date"), "seller_years": ("seller_years",),
+    "s_months_to_season": ("category_code", "listed_date", "s_months_to_season"),
 }
 
 
@@ -149,6 +187,7 @@ def _check_columns(spec: FeatureSpec) -> None:
 def fit_encoder(train: pd.DataFrame, spec: FeatureSpec = DEFAULT_SPEC) -> Encoder:
     """train 으로만 인코딩 상태를 만든다. 범주 기준 수준 = train 최빈, 수치 표준화 = train 평균·표준편차(결측은 평균)."""
     _check_columns(spec)
+    train = _with_season(train, spec)
     enc = Encoder(spec=spec, n_train=int(len(train)))
     for c in spec.categorical:
         vals = train[c].astype(str) if train[c].dtype != object else train[c]
@@ -192,7 +231,15 @@ def _aliased_columns(X: np.ndarray, names: list[str], tol: float = 1e-6) -> list
     return out
 
 
+def _with_season(df: pd.DataFrame, spec: FeatureSpec) -> pd.DataFrame:
+    """명세가 시즌 열(SEASON_COLUMNS)을 쓰면 df 에 없을 때 붙인다."""
+    if any(c in spec.categorical or c in spec.numeric for c in SEASON_COLUMNS):
+        return ensure_season(df)
+    return df
+
+
 def _design_all(df: pd.DataFrame, enc: Encoder) -> np.ndarray:
+    df = _with_season(df, enc.spec)
     cols = [np.ones(len(df))]
     for c in enc.spec.categorical:
         vals = (df[c].astype(str) if df[c].dtype != object else df[c]).to_numpy()

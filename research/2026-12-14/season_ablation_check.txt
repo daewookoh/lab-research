@@ -1,0 +1,86 @@
+# D028 시즌성 반영 모델 재학습 + 비교 — 2026-12-14 (전부 합성 데이터 v2 seed 20261118 + D012 v0 총점 대조)
+거래 11980 / 등록일 2026-02-10 ~ 2026-11-17 / 명세: 15 (D021) 15피처 ; 14 (−listed_month) 14피처 ; 16 SEASON (14+state+months) 16피처 ; 16 − s_season_state 15피처 ; 16 − s_months_to_season 15피처
+시즌 열은 df 에 없고 모델(fit_encoder / GBM _frame)이 `ensure_season` 으로 붙인다 — D027 B 층 재사용, 학습 없음.
+
+## 1. P1 (cutoff 2026-07-01, H=60) — 선형 AFT · GBM × 명세 5종
+train 5104 / test 4095 (test 중 sold 2576)
+  선형 AFT 15 (D021)                      열  69 | C 0.731 | sold ±20% 0.176 | ECE60 순 0.048 / CIF 0.052 | σ 0.855 | loglik -3946.6 (1s)
+  선형 AFT 14 (−listed_month)             열  65 | C 0.731 | sold ±20% 0.166 | ECE60 순 0.063 / CIF 0.043 | σ 0.859 | loglik -3952.8 (1s)
+  선형 AFT 16 SEASON (14+state+months)    열  68 | C 0.743 | sold ±20% 0.215 | ECE60 순 0.023 / CIF 0.106 | σ 0.845 | loglik -3890.4 (1s)
+  선형 AFT 16 − s_season_state            열  66 | C 0.743 | sold ±20% 0.210 | ECE60 순 0.023 / CIF 0.089 | σ 0.846 | loglik -3911.6 (1s)
+  선형 AFT 16 − s_months_to_season        열  67 | C 0.743 | sold ±20% 0.215 | ECE60 순 0.022 / CIF 0.107 | σ 0.845 | loglik -3890.4 (1s)
+  GBM 위험  15 (D021)                      열  16 | C 0.723 | sold ±20% 0.163 | ECE60 순 0.058 / CIF 0.038 | pp 25380 (3s)
+  GBM 위험  14 (−listed_month)             열  15 | C 0.724 | sold ±20% 0.169 | ECE60 순 0.056 / CIF 0.035 | pp 25380 (2s)
+  GBM 위험  16 SEASON (14+state+months)    열  17 | C 0.733 | sold ±20% 0.189 | ECE60 순 0.018 / CIF 0.079 | pp 25380 (3s)
+  GBM 위험  16 − s_season_state            열  16 | C 0.730 | sold ±20% 0.174 | ECE60 순 0.035 / CIF 0.055 | pp 25380 (2s)
+  GBM 위험  16 − s_months_to_season        열  16 | C 0.733 | sold ±20% 0.189 | ECE60 순 0.017 / CIF 0.079 | pp 25380 (2s)
+  선형·GBM 로그 평균 15 (D021)                      C 0.730
+  선형·GBM 로그 평균 16 SEASON (14+state+months)    C 0.741
+  SEASON 선형 계수(기준 off_season, 공선 제외 ['expiry_class=long', 'expiry_class=medium', 'expiry_class=short', 's_season_state=neutral']): s_season_state=in_season -0.718±0.120 ; s_season_state=near_season -0.558±0.090 ; s_months_to_season -0.008±0.059
+  (D027 단독 투입 때 in −.705 / near −.550 / months β +.287 — 둘을 같이 넣으면 같은 표의 범주·수치판이라 계수가 나뉘어 개별 값은 해석하지 않는다)
+  짝 ΔC 판매자 클러스터 부트스트랩 95% CI (200회):
+    [linear 16 SEASON (14+state+months)] − [linear 15 (D021)] ΔC +0.012 [+0.007, +0.016]
+    [linear 16 SEASON (14+state+months)] − [linear 14 (−listed_month)] ΔC +0.012 [+0.008, +0.016]
+    [gbm 16 SEASON (14+state+months)] − [gbm 15 (D021)] ΔC +0.010 [+0.006, +0.013]
+    [gbm 16 SEASON (14+state+months)] − [gbm 14 (−listed_month)] ΔC +0.009 [+0.005, +0.012]
+    [linear 16 SEASON (14+state+months)] − [linear 16 − s_season_state] ΔC -0.000 [-0.003, +0.002]
+    [linear 16 SEASON (14+state+months)] − [linear 16 − s_months_to_season] ΔC +0.000 [-0.000, +0.000]
+    [gbm 16 SEASON (14+state+months)] − [gbm 16 − s_season_state] ΔC +0.003 [+0.001, +0.005]
+    [gbm 16 SEASON (14+state+months)] − [gbm 16 − s_months_to_season] ΔC -0.000 [-0.000, +0.000]
+    [gbm 16 SEASON (14+state+months)] − [linear 16 SEASON (14+state+months)] ΔC -0.010 [-0.015, -0.006]
+    [gbm 15 (D021)] − [linear 15 (D021)] ΔC -0.008 [-0.012, -0.004]
+    [avg 16 SEASON (14+state+months)] − [linear 16 SEASON (14+state+months)] ΔC -0.002 [-0.004, +0.000]
+
+## 2. 피처 중요도 갱신 — SEASON 16 명세, P1 test (ΔC 하락량; 순열 3회 평균 / ablation 재학습)
+  (소요 393초) 피처                  순열·선형  순열·GBM  ablation·선형  ablation·GBM   | D023(15 명세) 순열·선형
+    channel                +0.114    +0.116    +0.074         +0.077        | +0.113
+    category_code          +0.095    +0.052    +0.006         -0.002        | +0.055
+    brand_tier             +0.047    +0.047    +0.024         +0.027        | +0.051
+    s_season_state         +0.028    +0.005    -0.000         +0.003        |    (신규)
+    log_price_ratio        +0.019    +0.006    +0.007         +0.003        | +0.017
+    condition_grade        +0.019    +0.004    +0.004         +0.002        | +0.017
+    seller_region          +0.003    +0.001    +0.000         +0.000        | +0.002
+    size_class             +0.001    -0.000    -0.000         -0.000        | +0.002
+    seller_years           +0.001    +0.000    +0.000         -0.000        | +0.001
+    log_list_price         +0.001    -0.000    +0.000         -0.001        | -0.000
+    log_listing_qty        +0.000    +0.000    +0.000         +0.000        | +0.001
+    s_months_to_season     +0.000    +0.000    +0.000         -0.000        |    (신규)
+    packaging_state        +0.000    +0.000    -0.000         -0.000        | -0.000
+    expiry_class           +0.000    +0.000    +0.000         +nan        | +0.000
+    log1p_holding_days     -0.000    -0.000    -0.000         -0.001        | -0.000
+    seller_type            -0.001    -0.000    -0.001         -0.000        | -0.001
+  순위 상관(Spearman): perm_linear~perm_gbm 0.89 ; perm_linear~ablation_linear 0.80 ; perm_gbm~ablation_gbm 0.62
+  시즌 두 열 합산: 순열·선형 +0.028 / 순열·GBM +0.005 ; ablation 은 서로 대체하므로 개별 값이 작음 — 둘 다 뺀 ablation(=14) 선형 +0.012 / GBM +0.009
+  D023 대비 순열·선형 순위 변화(공통 14 피처): seller_years 9→8 ; log_list_price 13→9 ; log_listing_qty 8→10 ; packaging_state 12→11 ; expiry_class 10→12 ; log1p_holding_days 11→13
+
+## 3. 등급 F1 (D024 L1 30/60/90, 철회=D, P1 cutoff 2026-07-01 H=90) — 15 vs 16 명세
+train 5104 (라벨 3919) / test 2694 (라벨 2685) ; test 분포 A 962 B 493 C 221 D 1009
+  v0 D006 경계(75/60/45)                            : macro F1 0.213 | QWK 0.134 | 정확도 0.263 | F1 A/B/C/D 0.46/0.27/0.12/0.00 | 예측 A 867 B 1330 C 483 D 5
+  선형 AFT 경계 재조정 · 15 (D021)                       : macro F1 0.365 | QWK 0.435 | 정확도 0.473 | F1 A/B/C/D 0.57/0.25/0.05/0.60 | 예측 A 620 B 710 C 131 D 1224
+  선형 AFT 순확률 median · 15 (D021)                   : macro F1 0.355 | QWK 0.426 | 정확도 0.380 | F1 A/B/C/D 0.57/0.28/0.18/0.39 | 예측 A 644 B 976 C 638 D 427
+  GBM 중앙값 경계 재조정 · 15 (D021)                      : macro F1 0.373 | QWK 0.433 | 정확도 0.460 | F1 A/B/C/D 0.55/0.24/0.11/0.59 | 예측 A 559 B 666 C 273 D 1187
+  서열 로지스틱 median · 15 (D021)                      : macro F1 0.369 | QWK 0.445 | 정확도 0.471 | F1 A/B/C/D 0.56/0.22/0.10/0.61 | 예측 A 593 B 579 C 241 D 1272
+  선형 AFT 경계 재조정 · 16 SEASON (14+state+months)     : macro F1 0.377 | QWK 0.447 | 정확도 0.458 | F1 A/B/C/D 0.62/0.26/0.10/0.52 | 예측 A 829 B 777 C 241 D 838
+  선형 AFT 순확률 median · 16 SEASON (14+state+months) : macro F1 0.332 | QWK 0.390 | 정확도 0.381 | F1 A/B/C/D 0.64/0.28/0.16/0.26 | 예측 A 894 B 1044 C 522 D 225
+  GBM 중앙값 경계 재조정 · 16 SEASON (14+state+months)    : macro F1 0.377 | QWK 0.443 | 정확도 0.436 | F1 A/B/C/D 0.62/0.27/0.14/0.48 | 예측 A 796 B 811 C 381 D 697
+  서열 로지스틱 median · 16 SEASON (14+state+months)    : macro F1 0.385 | QWK 0.462 | 정확도 0.471 | F1 A/B/C/D 0.61/0.25/0.12/0.57 | 예측 A 796 B 697 C 239 D 953
+  오라클 잠재 T                                        : macro F1 0.835 | QWK 0.819 | 정확도 0.856 | F1 A/B/C/D 0.95/0.85/0.76/0.78 | 예측 A 1041 B 651 C 345 D 648
+  재조정 경계(일): AFT 15 (D021) (29.3, 49.8, 53.8) ; GBM 15 (D021) (29.2, 51.9, 59.8) ; AFT 16 SEASON (14+state+months) (28.8, 49.4, 56.8) ; GBM 16 SEASON (14+state+months) (32.4, 55.4, 67.5)
+  짝 macro F1 차이 (16 − 15, 판매자 클러스터 부트스트랩 300회):
+    선형 AFT 경계 재조정           : +0.012 [-0.009, +0.028]
+    선형 AFT 순확률 median       : -0.023 [-0.040, -0.007]
+    GBM 중앙값 경계 재조정          : +0.004 [-0.015, +0.021]
+    서열 로지스틱 median          : +0.015 [-0.005, +0.033]
+  16 명세 최선 서열 로지스틱 median · 16 SEASON (14+state+months) 0.385 − v0 D006 0.213: +0.171 [+0.151, +0.193] (D025 최선 GBM 재조정 .373 / AFT 재조정 .365)
+  (소요 40초)
+
+## 4. P2 롤링 4 fold (H=60) — C, 선형·GBM × 15/16
+  cutoff 2026-05-01 (train 2701 / test 6498): linear 15 (D021) 0.720 | gbm 15 (D021) 0.711 | linear 16 SEASON (14+state+months) 0.735 | gbm 16 SEASON (14+state+months) 0.724
+  cutoff 2026-06-01 (train 4024 / test 5175): linear 15 (D021) 0.731 | gbm 15 (D021) 0.724 | linear 16 SEASON (14+state+months) 0.744 | gbm 16 SEASON (14+state+months) 0.735
+  cutoff 2026-07-01 (train 5104 / test 4095): linear 15 (D021) 0.731 | gbm 15 (D021) 0.723 | linear 16 SEASON (14+state+months) 0.743 | gbm 16 SEASON (14+state+months) 0.733
+  cutoff 2026-08-01 (train 6779 / test 2420): linear 15 (D021) 0.730 | gbm 15 (D021) 0.723 | linear 16 SEASON (14+state+months) 0.742 | gbm 16 SEASON (14+state+months) 0.732
+  평균: linear 15 (D021) 0.728 | gbm 15 (D021) 0.720 | linear 16 SEASON (14+state+months) 0.741 | gbm 16 SEASON (14+state+months) 0.731
+  선형 16 > 15: 4/4 ; GBM 16 > 15: 4/4 ; 선형 16 > GBM 16: 4/4
+  (소요 20초)
+
+소요 723초. 그림: fig1_delta_c.png, fig2_importance.png, fig3_grade_rolling.png ; 표: spec_table.csv, paired_ci_table.csv, importance_table.csv, grade_table.csv, rolling_table.csv

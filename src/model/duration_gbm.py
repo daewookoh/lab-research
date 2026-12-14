@@ -35,7 +35,7 @@ from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostin
 
 from src.eval.split import as_of_censor, assert_no_leakage, time_split
 from src.eval.survival import kaplan_meier
-from src.model.duration_linear import DEFAULT_SPEC, MODEL_FORBIDDEN, NUMERIC_TRANSFORMS, FeatureSpec, _NUMERIC_SOURCES
+from src.model.duration_linear import DEFAULT_SPEC, MODEL_FORBIDDEN, NUMERIC_TRANSFORMS, FeatureSpec, _NUMERIC_SOURCES, _with_season
 
 __all__ = ["GRID", "MAX_DAYS", "DEFAULT_PARAMS", "PARTIAL_MODES", "expand_person_period", "SellerEncoder", "fit_seller_encoder",
            "GBMHazard", "fit_gbm_hazard", "fit_sold_only_gbm", "inner_time_split", "BACKEND"]
@@ -74,6 +74,7 @@ class CatCodes:
 
 
 def _frame(df: pd.DataFrame, spec: FeatureSpec, cats: CatCodes, seller: "SellerEncoder | None", seller_values: np.ndarray | None) -> pd.DataFrame:
+    df = _with_season(df, spec)        # D028: 시즌 명세면 s_ 열을 붙인다(없을 때만)
     cols: dict[str, np.ndarray] = {}
     for c in spec.categorical:
         x = cats.encode(c, df[c])
@@ -282,6 +283,7 @@ def fit_gbm_hazard(train: pd.DataFrame, spec: FeatureSpec = DEFAULT_SPEC, params
                    event_col: str = "event") -> GBMHazard:
     """train(as-of 절단 `time`·`event`) → 이산시간 위험 GBM."""
     _check_spec(spec)
+    train = _with_season(train, spec)
     cats = CatCodes({c: sorted(train[c].astype(str).unique().tolist()) for c in spec.categorical})
     seller, oof = (None, None)
     if seller_te:
@@ -315,6 +317,7 @@ class SoldOnlyGBM:
 def fit_sold_only_gbm(train: pd.DataFrame, spec: FeatureSpec = DEFAULT_SPEC, params: dict | None = None, seed: int = 0,
                       time_col: str = "time", event_col: str = "event", floor_days: float = 0.5) -> SoldOnlyGBM:
     _check_spec(spec)
+    train = _with_season(train, spec)
     p = {**DEFAULT_PARAMS, **(params or {})}
     cats = CatCodes({c: sorted(train[c].astype(str).unique().tolist()) for c in spec.categorical})
     sold = train[train[event_col] == 1]

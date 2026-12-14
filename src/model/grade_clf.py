@@ -35,7 +35,7 @@ from sklearn.linear_model import LogisticRegression
 from src.eval.grade import GRADES, DEFAULT_BOUNDS
 from src.eval.metrics import classification_report
 from src.model.duration_gbm import CatCodes, _check_spec, _frame
-from src.model.duration_linear import DEFAULT_SPEC, Encoder, FeatureSpec, build_design, fit_encoder
+from src.model.duration_linear import DEFAULT_SPEC, Encoder, FeatureSpec, _with_season, build_design, fit_encoder
 
 __all__ = ["labeled_mask", "full_followup_only", "MultinomialGrade", "fit_multinomial", "HGBGrade", "fit_hgb_grade",
            "OrdinalLogit", "fit_ordinal_logit", "survival_grade_probs", "decide", "tune_weights", "step_cost_matrix",
@@ -115,7 +115,7 @@ def fit_hgb_grade(train: pd.DataFrame, y_train, spec: FeatureSpec = DEFAULT_SPEC
                   class_weight: object = None, seed: int = 0) -> HGBGrade:
     _check_spec(spec)
     keep = labeled_mask(y_train)
-    tr = train[keep]
+    tr = _with_season(train[keep], spec)
     cats = CatCodes({c: sorted(tr[c].astype(str).unique().tolist()) for c in spec.categorical})
     F = _frame(tr, spec, cats, None, None)
     names = list(F.columns)

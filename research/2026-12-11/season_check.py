@@ -66,7 +66,9 @@ say(f"거래 {len(df)} / 등록일 {df.listed_date.min().date()} ~ {df.listed_da
 assert not (set(F.FEATURE_COLUMNS) & set(S.forbidden_columns(df.columns))), "시즌 피처 열이 금지 목록에 걸림"
 
 # 수치 피처 등록(누출 검사 포함)
-DL.register_numeric("s_months_to_season", lambda d: d.s_months_to_season.to_numpy(float), ("s_months_to_season",))
+# (12-14 D028 부터 "s_months_to_season" 은 duration_linear 에 기본 등록 — 같은 값을 읽으므로 재등록하지 않는다)
+if "s_months_to_season" not in DL.NUMERIC_TRANSFORMS:
+    DL.register_numeric("s_months_to_season", lambda d: d.s_months_to_season.to_numpy(float), ("s_months_to_season",))
 DL.register_numeric("s_month_sin", lambda d: d.s_month_sin.to_numpy(float), ("s_month_sin",))
 DL.register_numeric("s_month_cos", lambda d: d.s_month_cos.to_numpy(float), ("s_month_cos",))
 DL.register_numeric("s_days_to_chuseok", lambda d: d.s_days_to_chuseok.to_numpy(float) / 100.0, ("s_days_to_chuseok",))
