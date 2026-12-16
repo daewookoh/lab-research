@@ -1,0 +1,18 @@
+extract_output,product.json,구분
+extracted.name,name (정규화 전 원문; inferred.name_normalized 가 product.name),추출
+extracted.brand_name,brand.name,추출
+extracted.unit_count,spec.unit_count,추출(단품은 inferred 1)
+extracted.net_content / net_unit,spec.net_content / spec.net_unit,추출(ea 역할 모호성 → ambiguities)
+extracted.variant,spec.variant,추출
+extracted.quantity_on_hand,quantity_on_hand,추출(묶음 단위 환산)
+"extracted.list_price_krw (+per, basis_text)",list_price_krw (per=unit 로 환산),추출
+extracted.expiry_date (+precision),expiry_date (정책 end/first/drop),추출
+extracted.manufacture_date,manufacture_date,추출
+extracted.condition_text / packaging_text,"— (묘사 원문, product 에 없음)",추출(span)
+inferred.condition_grade,condition_grade,추론(묘사 → 등급)
+inferred.packaging_state,packaging_state,추론(묘사 → 포장)
+inferred.category_code (+candidates),category_code,추론(분류)
+inferred.brand_tier,brand.tier,추론(조회)
+inferred.list_price_basis,list_price_basis,추론(basis_text)
+inferred.size_class,spec.size_class (없으면 카테고리 기본값),추론
+input.input_id / source_ref,source_text·images,메타

@@ -1,0 +1,93 @@
+D029 샘플 420 (텍스트 240 / 표 180) · 품목 정답 1396 · 전부 합성
+
+§0 스키마 요약
+  파일 13,846 자 · $defs 11 (InputMeta, ExtractorMeta, Evidence, FieldBase, StrField, IntField, NumField, PriceField, DateField, EnumField, ItemExtract) · 최대 깊이 9
+  추출 필드 13 (필수 11): name, brand_name, unit_count, net_content, net_unit, variant, quantity_on_hand, list_price_krw, expiry_date, manufacture_date, condition_text, packaging_text, lot_price_krw
+  추론 필드 7 (필수 5): condition_grade, packaging_state, category_code, brand_tier, list_price_basis, size_class, name_normalized
+  필드 공통 키: value·status(extracted/vague/inferred/absent/not_applicable/conflict)·evidence[]·confidence·rationale ; 형별 추가 키 precision·value_min/max·per·basis_text·candidates
+  키워드 사용 횟수(LLM 구조화 출력 모드 호환성 점검용 — 공급자별 미지원 키워드는 D031b 때 확인): $ref 33, minimum 24, maxLength 19, additionalProperties 18, maxItems 9, enum 9, minItems 7, default 6, allOf 6, maximum 5, minLength 2, const 1, uniqueItems 1, format 1, pattern 1
+  evidence 좌표: text(start,end) / sheet(row,col[,start,end]) / image(image_ref,bbox) ; status 와 D029 presence 대응 {'explicit': 'extracted', 'vague': 'vague', 'implicit': 'inferred', 'absent': 'absent', 'na': 'not_applicable'}
+
+§1 오라클 출력(정답 + 표기 상태 → 스키마) 검증 + 근거 span 자동 부여율
+  레코드 420 · 품목 1396 · 스키마+교차 오류 레코드 0 · 경고 0
+  필드별 status 분포(오라클, 품목 단위):
+    name               extracted 1390 vague    0 inferred    6 absent    0 not_applicable    0
+    brand_name         extracted  803 vague    0 inferred   14 absent  262 not_applicable  317
+    unit_count         extracted  185 vague   38 inferred    3 absent   44 not_applicable 1126
+    net_content        extracted  314 vague    0 inferred    0 absent  112 not_applicable  970
+    net_unit           extracted  311 vague    0 inferred    3 absent  112 not_applicable  970
+    variant            extracted  352 vague    0 inferred    0 absent   91 not_applicable  953
+    quantity_on_hand   extracted 1249 vague    0 inferred    2 absent  145 not_applicable    0
+    list_price_krw     extracted 1023 vague    0 inferred   36 absent  337 not_applicable    0
+    expiry_date        extracted  375 vague   66 inferred    7 absent  126 not_applicable  822
+    manufacture_date   extracted    0 vague    0 inferred    0 absent 1396 not_applicable    0
+    condition_text     extracted 1044 vague    0 inferred    0 absent  352 not_applicable    0
+    packaging_text     extracted 1044 vague    0 inferred    0 absent  352 not_applicable    0
+  근거 span 자동 부여율(정답이 explicit/vague/implicit 이라 근거가 있어야 하는 칸 기준; 못 찾으면 오라클도 inferred 로 강등):
+    brand_name          803/ 817 = 0.983   잡음 0/1/2: 1.000 / 1.000 / 0.942
+    condition_text     1044/1078 = 0.968   잡음 0/1/2: 0.969 / 0.984 / 0.950
+    expiry_date         441/ 448 = 0.984   잡음 0/1/2: 0.994 / 0.981 / 0.974
+    list_price_krw     1023/1059 = 0.966   잡음 0/1/2: 0.987 / 0.947 / 0.961
+    name               1390/1396 = 0.996   잡음 0/1/2: 1.000 / 1.000 / 0.987
+    net_content         314/ 314 = 1.000   잡음 0/1/2: 1.000 / 1.000 / 1.000
+    net_unit            311/ 314 = 0.990   잡음 0/1/2: 0.982 / 1.000 / 0.989
+    quantity_on_hand   1249/1251 = 0.998   잡음 0/1/2: 1.000 / 0.995 / 1.000
+    unit_count          223/ 226 = 0.987   잡음 0/1/2: 1.000 / 1.000 / 0.952
+    variant             352/ 352 = 1.000   잡음 0/1/2: 1.000 / 1.000 / 1.000
+    전체 7150/7255 = 0.986 — 미부여 105 건은 잡음(숫자 안 공백·구절 오타)·이름 토큰 불일치
+
+§2 정밀도(precision) — 기한·가격이 어떤 정밀도로 적혔고, product.json 변환 정책이 무엇을 바꾸나
+  기한이 적힌 품목 441: day 242 (0.55) · month 93 (0.21) · vague 66 (0.15) · relative 40 (0.09)
+    T1: day   3 month   9 relative   2 vague   2   (n 16)
+    T2: day  23 month  12 relative   5 vague   7   (n 47)
+    T3: day   9 month   2 relative   1 vague   2   (n 14)
+    T4: day   4 month   4 relative   1 vague   0   (n 9)
+    S1: day  94 month   0 relative   0 vague  17   (n 111)
+    S2: day  53 month  31 relative  18 vague  24   (n 126)
+    S3: day  56 month  35 relative  13 vague  14   (n 118)
+  가격이 적힌 품목 1023: exact 910 · man_won 113 (0.11)
+    만원 표기 반올림 오차 |적힌값−정답|/정답: 중앙값 0.007 · p90 0.022 · 최대 0.037 · >5% 0.000 · >10% 0.000  (가격 ±5% 허용 오차 안에 드는 비율 1.000)
+  월 단위·상대 표기 기한 133 건 → product.json date 로 바꿀 때 정책별 (변환일 − 진짜 일) 오차(일):
+    end  : 중앙값 +15 · 평균 +14.2 · |오차| 중앙값 15 · 최대 30 · 기한 임박(≤90일, 기준일 2026-12-16) 판정 뒤집힘 9 (0.068)
+    first: 중앙값 -15 · 평균 -15.4 · |오차| 중앙값 15 · 최대 30 · 기한 임박(≤90일, 기준일 2026-12-16) 판정 뒤집힘 3 (0.023)
+    drop : 기한 133 건 전부 null → expiry_class 필수 소분류에선 product 검증 실패(아래 §4)
+
+§3 규칙 프로브(D029)를 스키마로 감싼 출력 — 검증 + 정답 대조(허용 오차는 임시, D031b 확정)
+  레코드 420 · 스키마+교차 오류 레코드 0 · extracted 필드의 evidence 포함 3035/3035
+  explicit 정답 기준 적중(field_match: 수량·묶음·내용량 정확, 가격 ±5%, 기한은 예측 precision 에 맞춰 월/일 비교):
+    quantity_on_hand   1199/1251 = 0.958   잡음 0/1/2: 0.966 / 0.959 / 0.949   오추출(값 있는데 틀림) 51
+    unit_count          179/ 185 = 0.968   잡음 0/1/2: 0.973 / 0.955 / 0.978   오추출(값 있는데 틀림) 51
+    net_content         176/ 314 = 0.561   잡음 0/1/2: 0.561 / 0.540 / 0.586   오추출(값 있는데 틀림) 3
+    list_price_krw      889/ 932 = 0.954   잡음 0/1/2: 0.979 / 0.946 / 0.931   오추출(값 있는데 틀림) 15
+    expiry_date         333/ 380 = 0.876   잡음 0/1/2: 0.855 / 0.844 / 0.957   오추출(값 있는데 틀림) 3
+    (D029 §2 의 수량 .958·묶음 .968·가격 .954·기한 월 .884 와 같은 프로브 — 기한은 precision 을 스키마가 들고 있어 '월 단위로 맞음' 을 거짓 일 적중 없이 셈)
+
+§4 product.json 왕복 — 오라클 출력 → to_product() → D003 검증기(스키마 + 교차)
+  정책 end  : A 가격·수량 absent(필수 null) 437 (0.313) · B 기한 필수인데 입력에 없음(absent·vague) 124 (0.089) · D 기타 16 (0.011) · 통과 819 (0.587) — 기타: expiry_date 2026-12-10 가 기준일 2026-12-16 이전·당일 → 재유통 불가, 입력 거부 ×3; 유통기한 74일 남음(임박)인데 condition_grade=S → C 로 조정 필요 ×1; 유통기한 88일 남음(임박)인데 condition_grade=S → C 로 조정 필요 ×1
+  정책 first: A 가격·수량 absent(필수 null) 437 (0.313) · B 기한 필수인데 입력에 없음(absent·vague) 124 (0.089) · D 기타 32 (0.023) · 통과 803 (0.575) — 기타: expiry_date 2026-12-01 가 기준일 2026-12-16 이전·당일 → 재유통 불가, 입력 거부 ×6; 유통기한 75일 남음(임박)인데 condition_grade=A → C 로 조정 필요 ×6; 유통기한 75일 남음(임박)인데 condition_grade=S → C 로 조정 필요 ×5
+  정책 drop : A 가격·수량 absent(필수 null) 437 (0.313) · B 기한 필수인데 입력에 없음(absent·vague) 124 (0.089) · C 기한 필수인데 정책이 null 로(drop) 100 (0.072) · D 기타 15 (0.011) · 통과 720 (0.516) — 기타: expiry_date 2026-12-10 가 기준일 2026-12-16 이전·당일 → 재유통 불가, 입력 거부 ×3; 유통기한 88일 남음(임박)인데 condition_grade=S → C 로 조정 필요 ×1; expiry_date 2026-11-28 가 기준일 2026-12-16 이전·당일 → 재유통 불가, 입력 거부 ×1
+  정책 end 에서 null 인 필수 필드(품목 수): {'quantity_on_hand': 145, 'list_price_krw': 337} — 가격 absent 가 그대로 product 필수 위반이 되므로 운영에선 시세 조회(list_price_basis=market_estimate) 또는 보류 큐 필요
+
+§5 검증기 음성 시험 — 오라클 레코드를 일부러 깨뜨렸을 때 잡히는가
+    잡힘       extracted 인데 evidence 비움: [cross] items/0/extracted/quantity_on_hand: status=extracted 인데 evidence 없음
+    잡힘       span 이 evidence.text 와 불일치: [cross] items/0/extracted/quantity_on_hand/evidence/0: text[0:2]='상품' ≠ evidence.text '185'
+    잡힘       날짜 'YYYY-MM-DD' 인데 precision=month: [cross] items/0/extracted/expiry_date: value '2028-09-07' 길이가 precision=month 와 안 맞음
+    잡힘       net_content 있는데 net_unit null: [cross] items/0: net_content 500 와 net_unit None 는 짝
+    잡힘       등급 enum 밖 값: [cross] items/0/inferred/condition_grade: value 'E' ∉ ['A', 'B', 'C', 'S', 'reject']
+    잡힘       소분류 코드가 categories.yaml 에 없음: [cross] items/0/inferred/category_code: ZZ-ZZ-ZZZ 가 categories.yaml 에 없음
+    잡힘       inferred 영역에 status=extracted: [cross] items/0/inferred/brand_tier: inferred 필드 status=extracted 불허
+    잡힘       precision=range 인데 value_min/max 없음: [cross] items/0/extracted/list_price_krw: precision=range 는 value_min ≤ value ≤ value_max 필요 (None,39100,None)
+    잡힘       스키마에 없는 필드 추가(LLM 환각 키): [schema] items/0/extracted: Additional properties are not allowed ('foo' was unexpected)
+    잡힘       absent 인데 value 있음: [cross] items/0/extracted/brand_name: status=absent 인데 value='브랜드X'
+    잡힘       item_index 가 배열 순서와 다름: [cross] items/0: item_index 5 ≠ 배열 순서 0
+    잡힘       text_length 가 원문 길이와 다름: [cross] input: text_length 3 ≠ len(text) 87
+  12/12 잡힘
+
+§6 예시 파일·골드셋 템플릿 함의
+  예시 data/schema/examples/extract_output_examples.jsonl: 6 레코드 (오라클 T1/T2/S1/S3 + 규칙 프로브 T1 + 사진 I2 손예시) — `python -m src.extract.output_schema` 로 재검증
+  오라클 레코드 크기: 중앙값 9,156 자 · 최대 27,709 자 · 품목당 중앙값 3,254 자 (LLM 출력 토큰 예산의 대략치 — 한글 1자 ≈ 1~2 토큰)
+  null·빈 배열·기본 precision 키를 뺀 compact 직렬화면 품목당 중앙값 2,441 자 (0.75 배) — LLM 프롬프트엔 compact 를, 저장·평가엔 전체 키를
+  D031 골드셋 템플릿(평면 CSV) 함의: 품목 1행 = 식별 4 + 추출 13×5(value·status·precision·evidence_text·evidence_loc) + 추론 7×3(value·status·rationale) + 혼동 라벨 2 ≈ 92 열 — 사람이 채우기엔 넓으니 D031 에서 필수 11+5 필드만 1차 템플릿으로
+  필드 대응표 field_map_table.csv (17 행)
+
+끝.
