@@ -515,7 +515,7 @@ def from_gold(s: X.Sample, leaves: dict[str, C.Leaf] | None = None) -> tuple[dic
         # 상태·포장 묘사 원문: COND_PHRASES / COND_FALLBACK 구절을 찾는다
         phr, mm = None, None
         own = X.COND_PHRASES.get((g["condition_grade"], g["packaging_state"]), []) + X.COND_FALLBACK.get(g["condition_grade"], [])
-        allp = sorted({p for v in X.COND_PHRASES.values() for p in v} | {p for v in X.COND_FALLBACK.values() for p in v}, key=len, reverse=True)
+        allp = sorted({p for v in X.COND_PHRASES.values() for p in v} | {p for v in X.COND_FALLBACK.values() for p in v}, key=lambda p: (-len(p), p))   # 동률은 사전순(프로세스 간 결정적)
         for ph in own + allp:
             mm = _ws_search(ph, unit) if (ph and unit) else None
             if mm:

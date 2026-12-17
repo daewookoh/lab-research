@@ -1,0 +1,17 @@
+,extracted,inferred,absent,not_applicable,vague
+name,140,1,0,0,0
+brand_name,83,1,23,34,0
+unit_count,19,2,4,114,2
+net_content,33,0,8,100,0
+net_unit,32,1,8,100,0
+variant,36,0,8,97,0
+quantity_on_hand,130,0,11,0,0
+list_price_krw,105,4,32,0,0
+expiry_date,44,0,11,81,5
+condition_text,106,0,35,0,0
+packaging_text,106,0,35,0,0
+condition_grade,0,106,35,0,0
+packaging_state,0,106,35,0,0
+category_code,0,141,0,0,0
+brand_tier,0,141,0,0,0
+list_price_basis,0,141,0,0,0
