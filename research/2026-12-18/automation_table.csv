@@ -1,0 +1,7 @@
+system,scenario,n_all,S1,S2,S3_all,n_priced,S3_priced,reasons
+골드(입력 정보 상한),시세 없음,141,1.0,0.44680851063829785,0.40425531914893614,109,0.5229357798165137,"{'가격 없음(입력에 없고 시세도 없음)': 32, 'product 필수 결측: condition_grade': 26, '수량 없음': 10, 'v0 manual_review: no_price_basis': 4, 'product 교차 규칙: FD-PR-RTE 는 expiry_class=short 이므로 expiry_date 필수': 2, 'product 교차 규칙: FD-HF-SUP 는 expiry_class=medium 이므로 expiry_date 필수': 2}"
+골드(입력 정보 상한),D016 clear 자동 소스,141,1.0,0.5106382978723404,0.46808510638297873,129,0.5116279069767442,"{'product 필수 결측: condition_grade': 32, '가격 없음(입력에 없고 시세도 없음)': 12, '수량 없음': 10, 'v0 manual_review: no_price_basis': 4, 'product 교차 규칙: FD-HF-SUP 는 expiry_class=medium 이므로 expiry_date 필수': 3, 'product 교차 규칙: BT-HC-MED 는 expiry_class=long 이므로 expiry_date 필수': 3}"
+골드(입력 정보 상한),전 소분류 시세(네이버 허용),141,1.0,0.5815602836879432,0.5390070921985816,141,0.5390070921985816,"{'product 필수 결측: condition_grade': 33, '수량 없음': 11, 'v0 manual_review: no_price_basis': 4, 'product 교차 규칙: FD-HF-SUP 는 expiry_class=medium 이므로 expiry_date 필수': 3, 'product 교차 규칙: BT-HC-MED 는 expiry_class=long 이므로 expiry_date 필수': 3, 'product 교차 규칙: FD-PR-RTE 는 expiry_class=short 이므로 expiry_date 필수': 2}"
+probe(규칙 하한),시세 없음,141,1.0,0.0,0.0,106,0.0,"{'product 필수 결측: category_code': 97, '가격 없음(입력에 없고 시세도 없음)': 35, '수량 없음': 9}"
+probe(규칙 하한),D016 clear 자동 소스,141,1.0,0.0,0.0,127,0.0,"{'product 필수 결측: category_code': 118, '가격 없음(입력에 없고 시세도 없음)': 14, '수량 없음': 9}"
+probe(규칙 하한),전 소분류 시세(네이버 허용),141,1.0,0.0,0.0,141,0.0,"{'product 필수 결측: category_code': 130, '수량 없음': 11}"

@@ -1,0 +1,17 @@
+field,area,group,rule
+name,extracted,text,공백·대소문자 무시 완전 일치
+brand_name,extracted,text,공백·대소문자 무시 완전 일치
+unit_count,extracted,numeric,정수 완전 일치
+net_content,extracted,numeric,"(값, 단위) 짝 — kg→g·L→ml 환산 뒤 상대 오차 1e-6"
+net_unit,extracted,pair,net_content 짝에 포함(따로 세지 않음)
+variant,extracted,text,공백·대소문자 무시 완전 일치
+quantity_on_hand,extracted,numeric,정수 완전 일치
+list_price_krw,extracted,numeric,±5% (골드 기준)
+expiry_date,extracted,numeric,골드 정밀도와 같은 정밀도 + 그 정밀도까지 값 일치(relative=month)
+condition_text,extracted,text,공백 무시 완전 일치(근거 구절)
+packaging_text,extracted,text,공백 무시 완전 일치(근거 구절)
+condition_grade,inferred,inferred,완전 일치 (보조: ±1 등급)
+packaging_state,inferred,inferred,완전 일치
+category_code,inferred,inferred,Top-1 완전 일치 (보조: Top-3 candidates)
+brand_tier,inferred,inferred,완전 일치
+list_price_basis,inferred,inferred,완전 일치

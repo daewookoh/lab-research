@@ -1,0 +1,16 @@
+area,field,A,V,X,halfwidth_90
+extracted,brand_name,57,84,0,0.064
+extracted,condition_text,35,106,0,0.057
+extracted,expiry_date,97,44,0,0.089
+extracted,list_price_krw,32,109,0,0.056
+extracted,name,0,141,0,0.05
+extracted,net_content,108,33,0,0.102
+extracted,packaging_text,35,106,0,0.057
+extracted,quantity_on_hand,11,130,0,0.052
+extracted,unit_count,120,21,0,0.128
+extracted,variant,105,36,0,0.098
+inferred,brand_tier,0,141,0,0.05
+inferred,category_code,0,141,0,0.05
+inferred,condition_grade,35,106,0,0.057
+inferred,list_price_basis,0,141,0,0.05
+inferred,packaging_state,35,106,0,0.057
