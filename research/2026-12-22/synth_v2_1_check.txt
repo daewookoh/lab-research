@@ -1,0 +1,47 @@
+# D034a 합성 v2.1 점검 — 2026-12-22 (전부 합성 데이터: v2.1 seed 20261222 vs v2 seed 20261118, 기준일 2026-11-18)
+v2.1 n: {'seller': 800, 'product': 10000, 'market_price': 14958, 'transaction': 11940, 'trend_index': 480} / 승수 ['grade', 'price', 'channel', 'season', 'brand', 'seller'] / generator_stats {'pre_season_relisted': 2343, 'elapsed_tail_clipped': 91, 'recovery_clipped': 35} / params sha256 844d332e4ab0…
+v2   n: product 10000 transaction 11980 market_price 14945
+
+## 1. 검증기(D003·D005 4종 + D018 trend_index)
+  product        레코드  10000 오류 레코드    0 오류    0
+  seller         레코드    800 오류 레코드    0 오류    0
+  market_price   레코드  14958 오류 레코드    0 오류    0
+  transaction    레코드  11940 오류 레코드    0 오류    0
+  trend_index    레코드    480 오류    0
+
+## 2. 경과일(elapsed_days = 기준일 − 등록일) 꼬리 — 상품 단위
+  v2    n 10000 min 1 max 281 | >270: 73 | =270: 32 (하루 기대 37.0) | =1: 82 | 30일 구간 수: [1146, 1183, 1173, 1314, 1192, 955, 1025, 968, 939, 105]
+  v2.1  n 10000 min 1 max 270 | >270: 0 | =270: 98 (하루 기대 37.0) | =1: 82 | 30일 구간 수: [1120, 1101, 1150, 1445, 1213, 923, 1025, 968, 957, 98]
+  v2.1 상한 클립 건수 91 (0.91%) → 270 쌓임 = 클립분 + 자연 발생. 하한(=1) 쌓임은 v2 와 같은 기존 클립.
+  v2.1 30일 구간 9개 균등성 χ²(df 8) = 175.7 (기각 경계 5% 15.5) — 시즌 직전 재등록(pre_season_relisted 2343)이 균등을 깨는 설계 요소
+
+## 3. market_price.search_index — v2 uniform(0,100) vs v2.1 소분류 × 관측월 지수
+  v2    채움 8819/14945 (0.590) 평균 50.0 sd 29.0 | 관측월 시즌 상태별 평균: in_season 49.2 (n 3634) / near_season 50.5 (n 2438) / neutral 50.9 (n 2162) / off_season 50.0 (n 585)
+  v2.1  채움 8995/14958 (0.601) 평균 38.1 sd 14.7 | 관측월 시즌 상태별 평균: in_season 42.7 (n 3705) / near_season 32.8 (n 2248) / neutral 40.9 (n 2512) / off_season 14.0 (n 530)
+  v2.1 관측 지수 vs 잠재 지수(같은 소분류·달) ρ 0.991, log 오차 sd 0.049 (설계 obs_noise_sigma 0.05), 100 포화 0.006
+  등록월 지수(lag 0) vs log 시즌 승수 Spearman -0.355 (전체), 소분류 안 평균 -0.859 (시즌 품목 20개 소분류) ; vs log 잠재 T -0.134
+  (해석: 지수는 시즌 승수와 같은 season_state 에서 나오므로 소분류 안에서는 강한 음의 상관(in_season → 지수 ↑·T ↓), 전체에서는 소분류 기본 수준(base)이 섞여 약해진다 — T 에 새 인과 경로는 없음)
+
+## 4. trend_index 테이블 + D027 D 층 join_trend_index
+  레코드 480 = 소분류 30 × 달 16 (2025-08 ~ 2026-11), time_unit {'month'}, platform {'synthetic'}
+  search_index 분포: min 9 p10 18 median 35 p90 62 max 100 ; ratio 달별 최대=100 인 달 16/16 ; anchor_ratio 범위 46.3~62.2
+  소분류 기본 배수 base_rel: median 0.55 min 0.29 max 1.35 (설계 lognormal(0.6, 0.4) 클립 [0.1, 1.9])
+  달별 지수 max/min 중앙값: 시즌 소분류 2.62 vs 비시즌 1.48 (설계 in 1.6 / off 0.7 → 2.29 × 잡음)
+  lag 1: 조인 커버리지 1.000 / s_trend_index 평균 34.6 sd 16.3
+  lag 2: 조인 커버리지 1.000 / s_trend_index 평균 34.1 sd 17.2
+  lag 3: 조인 커버리지 1.000 / s_trend_index 평균 34.9 sd 16.7
+
+## 5. P1(cutoff 2026-07-01, H=60) 선형 AFT — v2.1 에서 D 층(s_trend_index, lag 1) 추가 효과
+  train 5085 / test 4194 (test sold 2716) ; v2 같은 호출 train 5104 / test 4095
+  15 (D021)                    열  69 | C 0.725 | sold ±20% 0.170 | σ 0.829 (0s)
+  16 SEASON                    열  68 | C 0.735 | sold ±20% 0.216 | σ 0.820 (0s)
+  16 + s_trend_index(lag1)     열  69 | C 0.735 | sold ±20% 0.219 | σ 0.820 | β(s_trend_index/100) -0.014±0.036 (1s)
+  14 + s_trend_index(lag1)     열  66 | C 0.725 | sold ±20% 0.173 | σ 0.837 | β(s_trend_index/100) -0.041±0.033 (0s)
+  v2 기준값(D028, 다른 seed): 선형 15 .731 / 16 .743 — v2.1 값이 같은 자리면 재생성(시드 교체)에 안정
+    [16 SEASON] − [15 (D021)] ΔC +0.010 [+0.005, +0.014]
+    [16 + s_trend_index(lag1)] − [16 SEASON] ΔC -0.000 [-0.000, -0.000]
+    [14 + s_trend_index(lag1)] − [15 (D021)] ΔC -0.000 [-0.001, +0.001]
+    [16 SEASON] − [14 + s_trend_index(lag1)] ΔC +0.010 [+0.005, +0.014]
+  (소요 70초)
+
+총 소요 77초

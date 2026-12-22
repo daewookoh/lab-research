@@ -6,6 +6,11 @@
 목표 변수는 "잠재 판매기간 T(소분류 lognormal × 승수)" 와 철회 W·폐기 D·관측일 elapsed 의 경쟁 사건으로 결정한다.
 정답(T·승수 분해·product→seller 맵)은 v1_meta.json 에 따로 저장한다.
 
+v2.1(D034a) 추가 — params 에 `v2_1:` 절이 있을 때만(v1·v2 params 는 바이트 단위로 같은 결과를 낸다):
+    elapsed_tail_fix: 매입→등록 간격을 창 상한에서도 클립해 elapsed_days ≤ listing_window_days[1] 보장(v2 는 최대 281 > 270),
+    search_index: "소분류 × 달" 잠재 검색 지수(시즌 상태 연동, 앵커 대비 배수 → 0~100) 로 market_price.search_index 를 채우고
+    같은 지수를 trend_index 테이블(data/schema/trend_index.json, platform=synthetic) 로 낸다 → <out>/trend_index.jsonl.
+
 v2(D011) 추가 — params `multipliers.active: enabled_v2` 로 켠다(v1 params 는 그대로 v1 결과를 낸다):
     brand  승수(브랜드 등급별), season 승수(등록월 × 소분류 seasonality → score_v0.season_state 판정 재사용),
     seller 판매자 랜덤효과 exp(u), u~N(0, v2.seller_effect_sigma) — 판매자 공급 이력의 기재 정확도 분포가 u 에 따라 달라진다,
@@ -121,6 +126,9 @@ class SynthGenerator:
         self.seller_profile: dict[str, str] = {}      # v2 fast / mid / slow (u 삼분위)
         self._near_season_days: dict[tuple, list[date]] = {}
         self.stats: Counter = Counter()
+        self.V21 = params.get("v2_1", {}) or {}                 # v2.1(D034a): 없으면 v2 와 동일 동작
+        self.trend_rel: dict[tuple[str, str], float] = {}      # (category_code, "YYYY-MM") → 앵커 대비 배수 rel (v2.1 잠재 지수)
+        self.trend_base: dict[str, float] = {}                 # category_code → 기본 배수 base_code
 
     # ----- v2 보조 ------------------------------------------------------------
     def _seller_profile(self, u: float) -> str:
@@ -137,6 +145,63 @@ class SynthGenerator:
             self._near_season_days[key] = [d for d in days if season_state(leaf.seasonality, d.month) == "near_season"]
         cands = self._near_season_days[key]
         return cands[int(self.rng.integers(0, len(cands)))] if cands else None
+
+    # ----- v2.1 검색 지수(D034a) ---------------------------------------------
+    def trend_months(self) -> list[str]:
+        """trend_index 구간("YYYY-MM"): 기준일 달에서 과거 months_back 개월까지, 오래된 달부터."""
+        SI = self.V21.get("search_index") or {}
+        mb = int(SI.get("months_back", 15))
+        y, m = self.ref.year, self.ref.month
+        out = []
+        for k in range(mb, -1, -1):
+            yy, mm = y, m - k
+            while mm <= 0:
+                yy, mm = yy - 1, mm + 12
+            out.append(f"{yy:04d}-{mm:02d}")
+        return out
+
+    def gen_trend_latent(self) -> None:
+        """잠재 검색 지수 rel(code, month) = base_code × season_factor[season_state] × lognormal(1, month_noise). 상품 생성 전에 호출."""
+        SI = self.V21.get("search_index")
+        if not SI:
+            return
+        rng = self.rng
+        lo, hi = SI["base_rel_clip"]
+        months = self.trend_months()
+        for code in sorted(self.leaves):
+            leaf = self.leaves[code]
+            base = float(np.clip(_lognormal(rng, float(SI["base_rel_median"]), float(SI["base_rel_sigma"])), lo, hi))
+            self.trend_base[code] = round(base, 4)
+            for ym in months:
+                state = season_state(leaf.seasonality, int(ym[5:7]))
+                rel = base * float(SI["season_factor"][state]) * _lognormal(rng, 1.0, float(SI["month_noise_sigma"]))
+                self.trend_rel[(code, ym)] = rel
+
+    def gen_trend_index(self) -> list[dict]:
+        """trend_index 레코드(data/schema/trend_index.json): 소분류 × 달, platform=synthetic, per_request 정규화 흉내(같은 달 최대=100)."""
+        SI = self.V21.get("search_index")
+        if not SI or not self.trend_rel:
+            return []
+        cap = float(SI["cap_multiple"])
+        out, n = [], 0                                   # trend_id 는 거래 ID("T…")와 별도 순번
+        for ym in self.trend_months():
+            rels = {code: self.trend_rel[(code, ym)] for code in sorted(self.leaves)}
+            top = max(1.0, max(rels.values()))          # 앵커(rel=1.0) 포함 요청 안 최대 = 100
+            anchor_ratio = round(100.0 / top, 2)
+            for code, rel in rels.items():
+                ratio = round(100.0 * rel / top, 2)
+                rel_to_anchor = round(ratio / anchor_ratio, 6) if anchor_ratio > 0 else None
+                n += 1
+                out.append({
+                    "schema_version": "0.1", "trend_id": f"T{n:08d}", "category_code": code,
+                    "period": f"{ym}-01", "time_unit": "month",
+                    "source": {"platform": "synthetic", "collected_by": "synthetic", "keywords": None, "keywords_version": None},
+                    "ratio": ratio, "anchor": str(SI.get("anchor", "생수")), "anchor_ratio": anchor_ratio,
+                    "normalization": "per_request", "rel_to_anchor": rel_to_anchor,
+                    "search_index": int(round(max(0.0, min(100.0, 100.0 * rel / cap)))),
+                    "run_id": f"synth_v{self.P.get('version')}_seed{self.seed}", "created_at": self.created_at,
+                })
+        return out
 
     # ----- 1. 판매자 ---------------------------------------------------------
     def gen_sellers(self) -> list[dict]:
@@ -264,6 +329,11 @@ class SynthGenerator:
             buy_date = buy_date_of[i]
             gap = int(rng.integers(self.P["transaction"]["listed_after_buy_days"][0], gap_hi + 1))
             gap = min(gap, (self.ref - buy_date).days - lo_w)      # listed_date ≤ ref − window 하한
+            if self.V21.get("elapsed_tail_fix"):                   # v2.1: listed_date ≥ ref − window 상한 (elapsed ≤ hi_w)
+                gap_floor = (self.ref - buy_date).days - hi_w
+                if gap < gap_floor:
+                    gap = gap_floor
+                    self.stats["elapsed_tail_clipped"] += 1
             listed_date = buy_date + timedelta(days=gap)
             # v2: 시즌 품목은 일정 확률로 "시즌 직전 달" 에 등록(등록일을 다시 뽑고 매입일을 역산 → 그 상품은 자기 배치로 분리된다)
             if "season" in self.multipliers_on and leaf.seasonality and rng.random() < float(self.V2["pre_season_listing_prob"]):
@@ -328,11 +398,14 @@ class SynthGenerator:
             latent[pid] = {"r_market_ratio": round(r, 4), "buy_date": _iso(buy_date), "listed_date": _iso(listed_date),
                            "elapsed_days": elapsed, "expiry_class": ec, "l1": leaf.l1_code,
                            "listed_month": listed_date.month, "season_state": season, "brand_tier": brand["tier"]}
+            if self.trend_rel:   # v2.1: 등록월 잠재 지수(정답 대조용). trend_rel 은 gen_trend_latent() 가 상품 생성 전에 채운다
+                latent[pid]["search_rel_listed_month"] = round(self.trend_rel[(code, listed_date.strftime("%Y-%m"))], 4)
         return products, p2s, latent
 
     # ----- 3. 시세 -----------------------------------------------------------
     def gen_market_prices(self, products: list[dict], latent: dict[str, dict]) -> list[dict]:
         P, rng, D = self.P["market_price"], self.rng, self.P["d009"]
+        SI = self.V21.get("search_index") or {}
         out = []
         for prod in products:
             n_obs = int(_choice(rng, P["n_obs_probs"]))
@@ -376,7 +449,14 @@ class SynthGenerator:
                     pmax = max(med_i, _round100(med * _u(rng, D["price_spread"]["max"])))
                     pmin = min(pmin, med_i)
                 sold30 = int(round(_lognormal(rng, *D["sold_count_30d_lognormal"]))) if rng.random() < P["sold_count_30d_known_prob"] else None
-                sidx = round(float(rng.uniform(0, 100)), 1) if rng.random() < P["search_index_known_prob"] else None
+                if self.trend_rel:   # v2.1: 관측월 잠재 지수 × 관측 잡음 → 0~100 (앵커=50, cap_multiple 배=100)
+                    if rng.random() < P["search_index_known_prob"]:
+                        rel_obs = self.trend_rel[(prod["category_code"], observed.strftime("%Y-%m"))] * _lognormal(rng, 1.0, float(SI["obs_noise_sigma"]))
+                        sidx = round(float(np.clip(100.0 * rel_obs / float(SI["cap_multiple"]), 0.0, 100.0)), 1)
+                    else:
+                        sidx = None
+                else:
+                    sidx = round(float(rng.uniform(0, 100)), 1) if rng.random() < P["search_index_known_prob"] else None
                 out.append({
                     "schema_version": "0.1",
                     "price_id": self.ids.next("M", 8),
@@ -614,11 +694,15 @@ class SynthGenerator:
     # ----- 전체 -----------------------------------------------------------------
     def generate(self) -> tuple[dict[str, list[dict]], dict]:
         sellers = self.gen_sellers()
+        self.gen_trend_latent()                      # v2.1: 없으면 no-op(난수 소비 없음)
         products, p2s, latent = self.gen_products(sellers)
         prices = self.gen_market_prices(products, latent)
         txs, tx_latent, acq = self.gen_transactions(products, p2s, latent)
         self.fill_supply_history(sellers, products, p2s, latent, acq, txs)
         tables = {"seller": sellers, "product": products, "market_price": prices, "transaction": txs}
+        trend = self.gen_trend_index()
+        if trend:
+            tables["trend_index"] = trend
         meta = {
             "version": self.P.get("version"), "generated_for_backlog": self.P.get("backlog_id", "D009"), "synthetic": True,
             "seed": self.seed, "reference_date": _iso(self.ref), "expiry_anchor": self.anchor,
@@ -630,6 +714,9 @@ class SynthGenerator:
             "product_latent": latent,
             "transaction_latent": tx_latent,
         }
+        if self.trend_rel:
+            meta["trend_latent"] = {"base_rel": self.trend_base,
+                                    "rel": {f"{c}|{ym}": round(v, 4) for (c, ym), v in self.trend_rel.items()}}
         return tables, meta
 
 
@@ -779,6 +866,7 @@ def write_outputs(tables: dict[str, list[dict]], meta: dict, out_dir: Path, para
         "transaction": f"{bid} 합성 거래 결과 레코드 — 전부 합성(가상) 데이터. product_id·seller_id 는 같은 폴더의 product.jsonl·seller.jsonl 참조.",
         "seller": f"{bid} 합성 판매자 이력 레코드 — 전부 합성(가상) 데이터. 실제 판매자·사업체 정보 아님.",
         "market_price": f"{bid} 합성 시세 관측 레코드 — 전부 합성(가상) 데이터(source.collected_by=synthetic). 플랫폼 식별자는 자리표시용.",
+        "trend_index": f"{bid} 합성 검색 트렌드 지수 레코드(소분류 × 달) — 전부 합성(가상) 데이터(platform=synthetic). 네이버 응답 아님.",
     }
     gz = ".gz" if use_gzip else ""
     opener = (lambda p: gzip.open(p, "wt", encoding="utf-8")) if use_gzip else (lambda p: open(p, "w", encoding="utf-8"))
