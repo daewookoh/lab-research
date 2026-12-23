@@ -1,0 +1,41 @@
+# 합성 v2.1b 요약 — n: {'seller': 800, 'product': 10000, 'market_price': 14952, 'transaction': 11904, 'trend_index': 480}, seed=20261222, 기준일=2026-11-18, expiry_anchor=reference, 승수=['grade', 'price', 'channel', 'season', 'brand', 'seller'], stats={'pre_season_relisted': 3102, 'in_season_relisted': 1094, 'elapsed_tail_clipped': 77, 'recovery_clipped': 26}
+## 1. 묶음별 잠재 T 중앙값(승수 적용) / sold 만 duration 중앙값 / 설계 사전값
+  short  n= 321 base 중앙값= 13.9 T 중앙값= 12.6 sold duration 중앙값= 11.0 사전값=14
+  medium n=2555 base 중앙값= 29.2 T 중앙값= 25.9 sold duration 중앙값= 19.0 사전값=30
+  long   n=2503 base 중앙값= 41.3 T 중앙값= 40.5 sold duration 중앙값= 25.0 사전값=45
+  none   n=6525 base 중앙값= 57.3 T 중앙값= 53.8 sold duration 중앙값= 31.0 사전값=60
+## 2. 관측 상태 비율 / 중도절단율(censored=true: listed·partially_sold·withdrawn)
+  전체   {'sold': 0.565, 'withdrawn': 0.254, 'partially_sold': 0.112, 'listed': 0.066, 'disposed': 0.002}  censored=0.432  (설계 점검: sold 0.569 / withdrawn 0.230 / partially_sold 0.139 / listed 0.038 / disposed 0.024)
+  short  {'sold': 0.854, 'withdrawn': 0.097, 'partially_sold': 0.034, 'listed': 0.012, 'disposed': 0.003}
+  medium {'sold': 0.682, 'withdrawn': 0.169, 'partially_sold': 0.092, 'listed': 0.054, 'disposed': 0.003}
+  long   {'sold': 0.556, 'withdrawn': 0.256, 'partially_sold': 0.128, 'listed': 0.06, 'disposed': 0.001}
+  none   {'sold': 0.509, 'withdrawn': 0.295, 'partially_sold': 0.118, 'listed': 0.075, 'disposed': 0.002}
+  grade S {'sold': 0.569, 'withdrawn': 0.255, 'partially_sold': 0.111, 'listed': 0.063, 'disposed': 0.001}  T 중앙값=40.6
+  grade A {'sold': 0.565, 'withdrawn': 0.259, 'partially_sold': 0.109, 'listed': 0.066, 'disposed': 0.001}  T 중앙값=41.3
+  grade B {'sold': 0.552, 'withdrawn': 0.252, 'partially_sold': 0.119, 'listed': 0.073, 'disposed': 0.003}  T 중앙값=43.4
+  grade C {'sold': 0.572, 'withdrawn': 0.242, 'partially_sold': 0.115, 'listed': 0.061, 'disposed': 0.009}  T 중앙값=40.5
+  open_market     n=4113 {'sold': 0.534, 'withdrawn': 0.263, 'partially_sold': 0.129, 'listed': 0.071, 'disposed': 0.002}  T 중앙값=47.5
+  own_online      n=1551 {'sold': 0.423, 'withdrawn': 0.331, 'partially_sold': 0.144, 'listed': 0.1, 'disposed': 0.002}  T 중앙값=64.3
+  offline_store   n=1511 {'sold': 0.522, 'withdrawn': 0.222, 'partially_sold': 0.163, 'listed': 0.085, 'disposed': 0.007}  T 중앙값=61.6
+  secondhand_app  n=1287 {'sold': 0.51, 'withdrawn': 0.341, 'partially_sold': 0.089, 'listed': 0.06}  T 중앙값=47.5
+  b2b_wholesale   n=1939 {'sold': 0.848, 'withdrawn': 0.064, 'partially_sold': 0.06, 'listed': 0.027, 'disposed': 0.001}  T 중앙값=14.8
+  live_commerce   n= 639 {'sold': 0.537, 'withdrawn': 0.355, 'partially_sold': 0.059, 'listed': 0.049}  T 중앙값=26.1
+  social_market   n= 864 {'sold': 0.512, 'withdrawn': 0.356, 'partially_sold': 0.082, 'listed': 0.049, 'disposed': 0.001}  T 중앙값=37.6
+  sold 만의 duration 중앙값=25.0 / 전체 duration 중앙값=25.0 / 잠재 T 중앙값=41.2  (설계 점검 28.2 / 28.0 / 44.3)
+## 2b. v2 승수 묶음별 T 중앙값(설계 승수 방향 확인용)
+  시즌 in_season n=2980 T=39.1 / near_season n=4575 T=47.2 / neutral n=3311 T=31.6 / off_season n=1038 T=68.8
+  브랜드 major n=2463 T=23.7 / mid n=3941 T=36.2 / minor n=2731 T=53.8 / unbranded n=2176 T=67.0 / unknown n=593 T=53.4
+  판매자 u: n=800 sd=0.252 profile Counter({'fast': 284, 'slow': 260, 'mid': 256})
+  판매자 철회 랜덤효과 v: n=800 mean=-0.138 sd=0.495 E[exp v]=0.984 ; u–v 상관 +0.012
+## 3. 상품 속성
+  등급 분포 {'S': 0.421, 'A': 0.294, 'B': 0.176, 'C': 0.11}  (설계 점검 S 0.43 A 0.30 B 0.17 C 0.10)
+  브랜드 {'mid': 0.329, 'minor': 0.231, 'major': 0.209, 'unbranded': 0.181, 'unknown': 0.05}
+  포장 {'sealed': 0.436, 'box_opened': 0.269, 'box_damaged': 0.145, 'no_box': 0.081, 'repackaged': 0.069}
+  유통기한 있음 4505/10000, 잔여 ≤30일(v0 게이트 G1) 158건, ≤90일 610건
+  소분류별 sold 건수 min=113 median=200 max=667 / sold<5 소분류=[]
+## 4. 거래·회수율
+  acquisition {'purchase': 0.901, 'consignment': 0.099}  복수 등록 상품 1904
+  recovery_rate(sold) n=6025 p10/median/p90=0.890/1.582/2.201  <1(적자) 0.129; 전체(null 제외) median=1.074; 하한 클립 26건
+## 5. 시세·판매자
+  시세 14952건, 상품당 {1: 0.502, 2: 0.328, 3: 0.171}  stale(>60일) 0.324  used 0.304  시세 없는 상품 1041
+  판매자 800명 status {'active': 0.802, 'dormant': 0.128, 'churned': 0.044, 'blocked': 0.026}  상품 공급 판매자 656명  배치 7824건, 판매자당 상품 max=151

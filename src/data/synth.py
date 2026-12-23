@@ -11,6 +11,12 @@ v2.1(D034a) 추가 — params 에 `v2_1:` 절이 있을 때만(v1·v2 params 는
     search_index: "소분류 × 달" 잠재 검색 지수(시즌 상태 연동, 앵커 대비 배수 → 0~100) 로 market_price.search_index 를 채우고
     같은 지수를 trend_index 테이블(data/schema/trend_index.json, platform=synthetic) 로 낸다 → <out>/trend_index.jsonl.
 
+v2.1b(D034b) 추가 — params `v2_1:` 절 안의 두 키가 있을 때만(params_v2_1.yaml 은 그대로 v2.1 결과를 낸다):
+    withdraw_seller: 판매자별 철회 경향 랜덤효과 v_s ~ N(−σ²/2, σ) (E[exp v] = 1 로 중심화, corr_with_u 로 u 와 상관 가능).
+        철회 시각 W ~ exponential(withdraw_mean_days × channel_factor × exp(v_s)) — v_s > 0 이면 늦게 철회(철회 적음).
+        v 는 **별도 난수 스트림**(seed 파생)에서 뽑아 주 스트림을 건드리지 않는다 → 같은 seed 의 v2.1 과 상품·T·채널이 같고 W 만 달라진다(짝 비교 가능).
+    listing_season_bias: 시즌 품목의 등록월 편향을 v2 의 "near_season 35%" 에서 {near_season: p1, in_season: p2} 로 확장(나머지 균등).
+
 v2(D011) 추가 — params `multipliers.active: enabled_v2` 로 켠다(v1 params 는 그대로 v1 결과를 낸다):
     brand  승수(브랜드 등급별), season 승수(등록월 × 소분류 seasonality → score_v0.season_state 판정 재사용),
     seller 판매자 랜덤효과 exp(u), u~N(0, v2.seller_effect_sigma) — 판매자 공급 이력의 기재 정확도 분포가 u 에 따라 달라진다,
@@ -129,6 +135,9 @@ class SynthGenerator:
         self.V21 = params.get("v2_1", {}) or {}                 # v2.1(D034a): 없으면 v2 와 동일 동작
         self.trend_rel: dict[tuple[str, str], float] = {}      # (category_code, "YYYY-MM") → 앵커 대비 배수 rel (v2.1 잠재 지수)
         self.trend_base: dict[str, float] = {}                 # category_code → 기본 배수 base_code
+        self.seller_v: dict[str, float] = {}                   # v2.1b 판매자 철회 랜덤효과 v (log W 가법)
+        self.WS = self.V21.get("withdraw_seller") or {}
+        self.rng_w = np.random.default_rng(seed ^ 0x5EED) if self.WS else None   # 별도 스트림: 주 스트림(상품·T) 불변
 
     # ----- v2 보조 ------------------------------------------------------------
     def _seller_profile(self, u: float) -> str:
@@ -136,15 +145,41 @@ class SynthGenerator:
         cut = float(self.V2.get("seller_profile_cut_sd", 0.43)) * s
         return "fast" if u < -cut else ("slow" if u > cut else "mid")
 
-    def _near_season_listing_day(self, leaf: Leaf) -> date | None:
-        """시즌 품목: 관측창 안에서 near_season 판정이 나는 날 중 하나(균등). 없으면 None."""
-        key = tuple(leaf.seasonality)
+    def _season_listing_day(self, leaf: Leaf, state: str = "near_season") -> date | None:
+        """시즌 품목: 관측창 안에서 state(near_season / in_season) 판정이 나는 날 중 하나(균등). 없으면 None."""
+        key = (tuple(leaf.seasonality), state)
         if key not in self._near_season_days:
             lo_w, hi_w = self.P["listing_window_days"]
             days = [self.ref - timedelta(days=k) for k in range(lo_w, hi_w + 1)]
-            self._near_season_days[key] = [d for d in days if season_state(leaf.seasonality, d.month) == "near_season"]
+            self._near_season_days[key] = [d for d in days if season_state(leaf.seasonality, d.month) == state]
         cands = self._near_season_days[key]
         return cands[int(self.rng.integers(0, len(cands)))] if cands else None
+
+    def _near_season_listing_day(self, leaf: Leaf) -> date | None:
+        return self._season_listing_day(leaf, "near_season")
+
+    def _listing_bias_state(self) -> str | None:
+        """시즌 품목의 등록월 편향 추첨: v2 는 near_season 만(pre_season_listing_prob), v2.1b 는 listing_season_bias {near_season, in_season}.
+        난수 1개(주 스트림)만 쓴다 → v2.1b 키가 없으면 v2 와 같은 소비."""
+        LB = self.V21.get("listing_season_bias")
+        x = self.rng.random()
+        if not LB:
+            return "near_season" if x < float(self.V2["pre_season_listing_prob"]) else None
+        p_near, p_in = float(LB.get("near_season", 0.0)), float(LB.get("in_season", 0.0))
+        return "near_season" if x < p_near else ("in_season" if x < p_near + p_in else None)
+
+    # ----- v2.1b 판매자 철회 랜덤효과(D034b) ----------------------------------
+    def _draw_seller_v(self, sid: str) -> None:
+        """v_s ~ N(−σ²/2 + ρ·(σ/σ_u)·u_s, σ·sqrt(1−ρ²)) — E[exp v] ≈ 1, u(판매속도 효과)와 상관 ρ(corr_with_u, 기본 0)."""
+        if not self.WS:
+            return
+        s = float(self.WS.get("sigma", 0.0))
+        rho = float(self.WS.get("corr_with_u", 0.0))
+        su = float(self.V2.get("seller_effect_sigma", 0.0))
+        u = self.seller_u.get(sid, 0.0)
+        mean = -0.5 * s * s + (rho * s / su * u if su > 0 and rho else 0.0)
+        v = float(self.rng_w.normal(mean, s * math.sqrt(max(0.0, 1.0 - rho * rho))))
+        self.seller_v[sid] = round(v, 4)
 
     # ----- v2.1 검색 지수(D034a) ---------------------------------------------
     def trend_months(self) -> list[str]:
@@ -220,6 +255,7 @@ class SynthGenerator:
                 u = float(rng.normal(0.0, float(self.V2["seller_effect_sigma"])))
                 self.seller_u[sid] = round(u, 4)
                 self.seller_profile[sid] = self._seller_profile(u)
+            self._draw_seller_v(sid)                 # v2.1b: 별도 스트림(없으면 no-op)
             sellers.append({
                 "schema_version": "0.1",
                 "seller_id": sid,
@@ -336,13 +372,14 @@ class SynthGenerator:
                     self.stats["elapsed_tail_clipped"] += 1
             listed_date = buy_date + timedelta(days=gap)
             # v2: 시즌 품목은 일정 확률로 "시즌 직전 달" 에 등록(등록일을 다시 뽑고 매입일을 역산 → 그 상품은 자기 배치로 분리된다)
-            if "season" in self.multipliers_on and leaf.seasonality and rng.random() < float(self.V2["pre_season_listing_prob"]):
-                d = self._near_season_listing_day(leaf)
+            if "season" in self.multipliers_on and leaf.seasonality:
+                bias_state = self._listing_bias_state()      # v2: near_season / None, v2.1b: near_season / in_season / None
+                d = self._season_listing_day(leaf, bias_state) if bias_state else None
                 if d is not None:
                     listed_date = d
                     buy_date = listed_date - timedelta(days=gap)
                     buy_date_of[i] = buy_date
-                    self.stats["pre_season_relisted"] += 1
+                    self.stats["pre_season_relisted" if bias_state == "near_season" else "in_season_relisted"] += 1
             elapsed = (self.ref - listed_date).days
             season = season_state(leaf.seasonality, listed_date.month) if "season" in self.multipliers_on else "neutral"
             holding = max(P["holding_min_days"], int(round(_lognormal(rng, *P["holding_days"]))))
@@ -547,7 +584,10 @@ class SynthGenerator:
                     total *= mult[k]
                 T_lat = base * total
                 T_days = max(0, int(round(T_lat)))
-                W = float(rng.exponential(C["withdraw_mean_days"] * C["withdraw_channel_factor"][ch]))
+                w_mean = C["withdraw_mean_days"] * C["withdraw_channel_factor"][ch]
+                if self.seller_v:                      # v2.1b: 판매자 철회 랜덤효과(스케일만 바뀌어 난수 소비 동일)
+                    w_mean *= math.exp(self.seller_v[p2s[pid]])
+                W = float(rng.exponential(w_mean))
                 W_days = max(1, int(math.ceil(W)))
                 if expiry is None:
                     D_days = int(C["max_listing_days"])
@@ -616,6 +656,7 @@ class SynthGenerator:
                     "status": status, "expiry_class": leaf.expiry_class, "grade": grade,
                     "season_state": lat["season_state"], "listed_month": lat["listed_month"],
                     "seller_u": self.seller_u.get(p2s[pid], 0.0),
+                    "seller_v_withdraw": self.seller_v.get(p2s[pid], 0.0),
                 }
         return txs, tx_latent, acq_by_product
 
@@ -710,7 +751,8 @@ class SynthGenerator:
             "multipliers_enabled": self.multipliers_on,
             "generator_stats": dict(self.stats),
             "product_to_seller": p2s,
-            "seller_latent": {sid: {"u": u, "profile": self.seller_profile[sid]} for sid, u in self.seller_u.items()},
+            "seller_latent": {sid: {"u": u, "profile": self.seller_profile[sid], **({"v_withdraw": self.seller_v[sid]} if sid in self.seller_v else {})}
+                              for sid, u in self.seller_u.items()},
             "product_latent": latent,
             "transaction_latent": tx_latent,
         }
@@ -786,6 +828,10 @@ def summarize(tables: dict[str, list[dict]], meta: dict, params: dict) -> str:
         if meta.get("seller_latent"):
             us = [v["u"] for v in meta["seller_latent"].values()]
             lines.append(f"  판매자 u: n={len(us)} sd={np.std(us):.3f} profile {Counter(v['profile'] for v in meta['seller_latent'].values())}")
+            vs = [v["v_withdraw"] for v in meta["seller_latent"].values() if "v_withdraw" in v]
+            if vs:   # v2.1b
+                lines.append(f"  판매자 철회 랜덤효과 v: n={len(vs)} mean={np.mean(vs):+.3f} sd={np.std(vs):.3f} E[exp v]={np.mean(np.exp(vs)):.3f} ; "
+                             f"u–v 상관 {np.corrcoef(us, vs)[0, 1]:+.3f}")
     lines.append("## 3. 상품 속성")
     lines.append(f"  등급 분포 {share(tables['product'], lambda p: p['condition_grade'])}  (설계 점검 S 0.43 A 0.30 B 0.17 C 0.10)")
     lines.append(f"  브랜드 {share(tables['product'], lambda p: p['brand']['tier'])}")
@@ -853,6 +899,7 @@ def flatten(tables: dict[str, list[dict]], meta: dict):
             "season_state": l.get("season_state", "neutral"),
             "latent_mult_brand": l["multipliers"].get("brand", 1.0), "latent_mult_season": l["multipliers"].get("season", 1.0),
             "latent_mult_seller": l["multipliers"].get("seller", 1.0), "latent_seller_u": l.get("seller_u", 0.0),
+            "latent_seller_v_withdraw": l.get("seller_v_withdraw", 0.0),   # v2.1b 열(그 전 데이터는 0.0)
         })
     return pd.DataFrame(rows)
 

@@ -1,0 +1,67 @@
+# D034b 합성 v2.1b 점검 — 2026-12-23 (전부 합성 데이터: v2.1b = v2.1 + 판매자 철회 랜덤효과 + 시즌 등록 편향 강화, seed 20261222 공통, 기준일 2026-11-18)
+v2.1b n: {'seller': 800, 'product': 10000, 'market_price': 14952, 'transaction': 11904, 'trend_index': 480} / 승수 ['grade', 'price', 'channel', 'season', 'brand', 'seller'] / generator_stats {'pre_season_relisted': 3102, 'in_season_relisted': 1094, 'elapsed_tail_clipped': 77, 'recovery_clipped': 26} / params sha256 27d6fdccf2ff…
+v2.1  n: product 10000 transaction 11940 / stats {'pre_season_relisted': 2343, 'elapsed_tail_clipped': 91, 'recovery_clipped': 35}
+설정: withdraw_seller σ 0.5 ρ(u) 0.0 ; listing_season_bias near 0.45 + in 0.15 (v2.1: near 0.35)
+
+## 1. 검증기(D003·D005 4종 + D018 trend_index) + v2.1 불변
+  product        레코드  10000 오류 레코드    0 오류    0
+  seller         레코드    800 오류 레코드    0 오류    0
+  market_price   레코드  14952 오류 레코드    0 오류    0
+  transaction    레코드  11904 오류 레코드    0 오류    0
+  trend_index    레코드    480 오류    0
+  params_v2_1.yaml 재생성(10,000건) transaction 해시 04f8bd1fb680 vs 커밋 04f8bd1fb680 → 동일 (6s) ; meta 에 v_withdraw 없음 True
+
+## 2. 판매자 철회 랜덤효과 v — v2.1 vs v2.1+W(withdraw_seller 만 켬, 같은 seed: 상품 단계 동일·거래 재추첨)
+  v2.1+W: 상품 테이블(판매자·상품·시세 전 단계) 동일 True / 거래 11956 건(v2.1 11940) — 잠재 T·채널까지 전부 동일 False: 첫 불일치 T00000009 이후 재추첨됨 (W 가 바꾸는 결과 분기(sold / 절단)마다 난수 소비가 달라 거래 스트림이 갈림 → 거래 단위 짝 비교는 안 됨, 상품 단위까지만 짝)
+  공통 ID 11940 건 중 잠재 T 같은 비율 0.002
+  v: n 800 mean -0.138 (설계 −σ²/2 = -0.125) sd 0.495 (설계 0.5) E[exp v] 0.984 ; corr(u, v) +0.012 (설계 0.0)
+  v2.1    n 11940 상태 sold 0.591 / withdrawn 0.224 / partially_sold 0.117 / listed 0.066 / disposed 0.002 ; censored 0.407
+  v2.1+W  n 11956 상태 sold 0.559 / withdrawn 0.272 / partially_sold 0.107 / listed 0.060 / disposed 0.002 ; censored 0.439
+  v2.1b   n 11904 상태 sold 0.565 / withdrawn 0.254 / partially_sold 0.112 / listed 0.066 / disposed 0.002 ; censored 0.432
+  (v2.1+W 의 withdrawn 증가는 E[exp v]=1 이어도 생기는 Jensen 효과: P(W<T) 가 W 의 스케일에 오목해 판매자 간 분산이 커지면 평균 철회율이 오른다)
+  v2.1    판매자(거래 ≥10) 411 명: 철회율 관측 분산 0.01244 / 이항 기대 0.00939 = 1.32 배 ; 판매자 간 sd(추정) 0.055
+  v2.1+W  판매자(거래 ≥10) 413 명: 철회율 관측 분산 0.02170 / 이항 기대 0.01080 = 2.01 배 ; 판매자 간 sd(추정) 0.104
+  v2.1b   판매자(거래 ≥10) 410 명: 철회율 관측 분산 0.02090 / 이항 기대 0.01032 = 2.02 배 ; 판매자 간 sd(추정) 0.103
+  v2.1+W 판매자(거래 ≥10) v vs 철회율 Spearman -0.658 ; v 삼분위별 철회율(거래 가중) v 하위(철회 잦음) 0.392 / v 중위 0.261 / v 상위(철회 드묾) 0.175
+  대조 v2.1(v 미적용) 같은 v 와 철회율 Spearman -0.001
+
+## 3. P1(cutoff 2026-07-01, H=60) — 판매자 과거 철회율(as-of train, LOO 수축 a=10) 피처가 (a) 판매 T 모델 (b) 철회 시각 모델에 주는 ΔC
+  [v2.1b] train 4516 / test 4490 ; test sold 2811 · withdrawn 1210 ; train as-of 철회율 0.209 ; seller_withdraw_rate test 범위 0.075~0.443 (train 미등장 판매자 166 행)
+   (a) 판매 T 모델(event=sold)
+    16 SEASON                          열  68 | C 0.745 (쌍 6663764) | σ 0.851 (1s)
+    16 + seller_withdraw_rate          열  69 | C 0.746 (쌍 6663764) | σ 0.851 | β(seller_withdraw_rate) +0.029±0.017 (1s)
+      ΔC(16+swr − 16) +0.000 [-0.000, +0.001]
+   (b) 철회 시각 모델(event=withdrawn, 원인별 AFT — 판매·폐기·관리 절단은 censoring)
+    16 SEASON                          열  68 | C 0.590 (쌍 3083076) | σ 1.704 (1s)
+    16 + seller_withdraw_rate          열  69 | C 0.622 (쌍 3083076) | σ 1.690 | β(seller_withdraw_rate) -0.264±0.038 (1s)
+    16 + 오라클 v                         열  69 | C 0.666 (쌍 3083076) | σ 1.636 | β(oracle_seller_v) +0.543±0.040 (1s)
+      ΔC(16+swr − 16) +0.032 [+0.019, +0.047]
+      ΔC(16+오라클 v − 16) +0.077 [+0.061, +0.093]  (천장: 정답 v 직접 투입)
+  [v2.1 (대조: 효과 없음)] train 5085 / test 4194 ; test sold 2716 · withdrawn 950 ; train as-of 철회율 0.187 ; seller_withdraw_rate test 범위 0.057~0.463 (train 미등장 판매자 189 행)
+   (a) 판매 T 모델(event=sold)
+    16 SEASON                          열  68 | C 0.735 (쌍 6225701) | σ 0.820 (1s)
+    16 + seller_withdraw_rate          열  69 | C 0.735 (쌍 6225701) | σ 0.818 | β(seller_withdraw_rate) +0.047±0.015 (1s)
+      ΔC(16+swr − 16) +0.000 [-0.001, +0.001]
+   (b) 철회 시각 모델(event=withdrawn, 원인별 AFT — 판매·폐기·관리 절단은 censoring)
+    16 SEASON                          열  68 | C 0.568 (쌍 2220956) | σ 1.660 (1s)
+    16 + seller_withdraw_rate          열  69 | C 0.568 (쌍 2220956) | σ 1.660 | β(seller_withdraw_rate) -0.003±0.034 (1s)
+      ΔC(16+swr − 16) -0.000 [-0.000, +0.000]
+  (소요 101초)
+
+## 4. 시즌 등록 편향 강화 — 등록월 시즌 상태 분포와 시즌 피처 효과
+  v2.1   상품 등록월 상태 in_season 0.205 / near_season 0.366 / neutral 0.278 / off_season 0.151 ; 편향 재등록 near 2343 + in 0
+  v2.1b  상품 등록월 상태 in_season 0.247 / near_season 0.385 / neutral 0.280 / off_season 0.088 ; 편향 재등록 near 3102 + in 1094
+  v2.1   시즌 소분류 상품(7224) 만: in_season 0.284 / near_season 0.507 / neutral 0.000 / off_season 0.209
+  v2.1b  시즌 소분류 상품(7199) 만: in_season 0.343 / near_season 0.535 / neutral 0.000 / off_season 0.122
+  v2.1b P1 test 거래(4490) 등록월 상태: in_season 0.208 / near_season 0.549 / neutral 0.225 / off_season 0.018
+  P1 선형 AFT 15 (D021) vs 16 SEASON — v2.1b
+    15 (D021)    C 0.735 | sold ±20% 0.161 | σ 0.870 (0s)
+    16 SEASON    C 0.745 | sold ±20% 0.207 | σ 0.851 | 시즌 계수 in_season -0.827, near_season -0.655 (1s)
+    ΔC(16 − 15) +0.011 [+0.006, +0.016]  (v2 D028 +.012 [+.007,+.016] · v2.1 D034a +.010 [+.005,+.014])
+    생성기 log 승수(off_season 기준): in -0.762 near -0.511 neutral -0.405
+
+## 5. 기준값 연속성 — P1(07-01, H=60) 선형 AFT C
+  선형 15 / 16: v2(seed 20261118) .731 / .743 · v2.1(seed 20261222) .725 / .735 · v2.1b(seed 20261222) 0.735 / 0.745
+  (v2.1b 는 v2.1 과 같은 seed 지만 등록월 편향이 바뀌어 상품·배치가 다시 뽑힌다 — 짝 비교 아님. 기본 데이터는 v2 유지.)
+
+총 소요 154초
