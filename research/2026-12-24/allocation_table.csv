@@ -1,0 +1,10 @@
+bundle,report_s9_days,draft_days,no_prereq_days,runnable_without_answers_days
+A,10,10,0,0
+B,10,10,10,10
+C,12,12,9,10
+D,15,15,9,14
+E,5,5,1,3
+F,3,3,3,3
+운영,0,3,3,3
+예비,5,4,,
+합계,60,62,35,43
