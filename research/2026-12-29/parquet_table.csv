@@ -1,0 +1,5 @@
+version,rows,cols,csv_cols,extra_cols,same_shape,mismatch_cols,parquet_bytes,csv_bytes,read_parquet_s,read_csv_s,load_flat_is_parquet
+v1,1199,55,48,listed_month;season_state;latent_mult_brand;latent_mult_season;latent_mult_seller;latent_seller_u;latent_seller_v_withdraw,True,0,156716,377236,0.014711141586303711,0.009630203247070312,True
+v2,11980,55,54,latent_seller_v_withdraw,True,0,1074421,1010956,0.021392107009887695,0.09309577941894531,True
+v2_1,11940,55,54,latent_seller_v_withdraw,True,0,1071794,1009778,0.012639522552490234,0.09004020690917969,True
+v2_1b,11904,55,55,,True,0,1086712,1033871,0.010938167572021484,0.08798050880432129,True

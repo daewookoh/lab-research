@@ -17,6 +17,12 @@ v2.1b(D034b) 추가 — params `v2_1:` 절 안의 두 키가 있을 때만(param
         v 는 **별도 난수 스트림**(seed 파생)에서 뽑아 주 스트림을 건드리지 않는다 → 같은 seed 의 v2.1 과 상품·T·채널이 같고 W 만 달라진다(짝 비교 가능).
     listing_season_bias: 시즌 품목의 등록월 편향을 v2 의 "near_season 35%" 에서 {near_season: p1, in_season: p2} 로 확장(나머지 균등).
 
+v2.1c(D034c 1/3 = Q2 D061, 2026-12-29) 추가 — params `v2_1.predraw_noise: true` 또는 CLI `--predraw-noise` 일 때만:
+    결과 분기(sold / 철회 / 절단) **전에** 부분판매 잡음·판매가 잡음 두 난수를 미리 뽑아 거래마다 난수 소비를 결과와 무관하게 고정한다.
+    → 같은 seed 에서 W 만 다른 두 params(예: v2.1 vs v2.1+withdraw_seller)의 거래 테이블이 **거래 단위로 짝**이 된다(T·채널·가격 동일, W·상태만 다름).
+    기본은 끔(v1·v2·v2.1·v2.1b 커밋 데이터 불변). 켜면 거래 결과가 재추첨되므로 기준값(P1 C 등)은 다시 잰다.
+    parquet: pyarrow 가 있으면 `<out>.parquet` 을 쓴다(`--only-flat` 은 JSONL·meta 를 건너뛰고 flat 만). `load_flat("v2")` 가 parquet → CSV 순으로 읽는다.
+
 v2(D011) 추가 — params `multipliers.active: enabled_v2` 로 켠다(v1 params 는 그대로 v1 결과를 낸다):
     brand  승수(브랜드 등급별), season 승수(등록월 × 소분류 seasonality → score_v0.season_state 판정 재사용),
     seller 판매자 랜덤효과 exp(u), u~N(0, v2.seller_effect_sigma) — 판매자 공급 이력의 기재 정확도 분포가 u 에 따라 달라진다,
@@ -138,6 +144,7 @@ class SynthGenerator:
         self.seller_v: dict[str, float] = {}                   # v2.1b 판매자 철회 랜덤효과 v (log W 가법)
         self.WS = self.V21.get("withdraw_seller") or {}
         self.rng_w = np.random.default_rng(seed ^ 0x5EED) if self.WS else None   # 별도 스트림: 주 스트림(상품·T) 불변
+        self.predraw = bool(self.V21.get("predraw_noise", False))              # v2.1c(D034c): 결과 분기 전 잡음 선추첨(거래 단위 짝 비교용)
 
     # ----- v2 보조 ------------------------------------------------------------
     def _seller_profile(self, u: float) -> str:
@@ -594,11 +601,18 @@ class SynthGenerator:
                 else:
                     D_days = (expiry - listed_date).days - int(C["dispose_before_expiry_days"])
                     D_days = max(D_days, 1)
+                # v2.1c predraw_noise: 결과 분기 전에 잡음 2개를 미리 뽑아 거래당 난수 소비를 결과와 무관하게 고정(거래 단위 짝 비교용).
+                # 끄면(기본) 기존대로 분기 안에서 뽑는다 — v1·v2·v2.1·v2.1b 출력 불변.
+                if self.predraw:
+                    u_partial, u_sold = _u(rng, C["partial_noise"]), _u(rng, T["sold_ratio_of_listed"])
+                    draw_partial, draw_sold = (lambda: u_partial), (lambda: u_sold)
+                else:
+                    draw_partial, draw_sold = (lambda: _u(rng, C["partial_noise"])), (lambda: _u(rng, T["sold_ratio_of_listed"]))
                 # 경쟁: 가장 이른 사건(동률이면 sold > withdrawn > disposed)
                 first = min(T_days, W_days, D_days)
                 if first > elapsed:
                     end_days, observed = elapsed, self.ref
-                    prog = (elapsed / max(T_lat, 1e-9)) ** C["partial_progress_exponent"] * _u(rng, C["partial_noise"])
+                    prog = (elapsed / max(T_lat, 1e-9)) ** C["partial_progress_exponent"] * draw_partial()
                     q_sold = min(lq - 1, int(math.floor(prog * lq)))
                     status = "partially_sold" if q_sold >= 1 else "listed"
                     sold_date = None
@@ -609,12 +623,12 @@ class SynthGenerator:
                     status = "withdrawn" if first == W_days else "disposed"
                     end_days = first
                     observed = listed_date + timedelta(days=end_days)
-                    prog = (end_days / max(T_lat, 1e-9)) ** C["partial_progress_exponent"] * _u(rng, C["partial_noise"])
+                    prog = (end_days / max(T_lat, 1e-9)) ** C["partial_progress_exponent"] * draw_partial()
                     q_sold = max(0, min(lq - 1, int(math.floor(prog * lq))))
                     sold_date = None
                 sold_price = None
                 if q_sold > 0:
-                    sold_price = min(listed_price, max(1, _round100(listed_price * _u(rng, T["sold_ratio_of_listed"]))))
+                    sold_price = min(listed_price, max(1, _round100(listed_price * draw_sold())))
                 fee = int(round((sold_price or 0) * q_sold * T["channel_fee_rate"][ch]))
                 ship = self._shipping(prod["spec"]["size_class"], ch, q_sold)
                 cost = buy_price * lq
@@ -749,6 +763,7 @@ class SynthGenerator:
             "seed": self.seed, "reference_date": _iso(self.ref), "expiry_anchor": self.anchor,
             "n": {k: len(v) for k, v in tables.items()},
             "multipliers_enabled": self.multipliers_on,
+            "predraw_noise": self.predraw,                    # v2.1c(D034c): True 면 거래 난수 소비가 결과와 무관(짝 비교용)
             "generator_stats": dict(self.stats),
             "product_to_seller": p2s,
             "seller_latent": {sid: {"u": u, "profile": self.seller_profile[sid], **({"v_withdraw": self.seller_v[sid]} if sid in self.seller_v else {})}
@@ -905,7 +920,13 @@ def flatten(tables: dict[str, list[dict]], meta: dict):
 
 
 def write_outputs(tables: dict[str, list[dict]], meta: dict, out_dir: Path, params_path: Path,
-                  use_gzip: bool = False) -> dict[str, Path]:
+                  use_gzip: bool = False, only_flat: bool = False, flat_csv: bool = False) -> dict[str, Path]:
+    """JSONL(+헤더) · meta · 평탄 테이블을 저장한다.
+
+    only_flat: JSONL·meta 를 건너뛰고 평탄 테이블만(커밋된 JSONL 을 건드리지 않고 parquet 만 더할 때 — D034c).
+    flat_csv: parquet 이 되는 환경에서도 `<out>_flat.csv[.gz]` 를 함께 저장(기존 스크립트 호환).
+    parquet 은 pyarrow 가 있을 때만 `<out>.parquet`; 없으면 CSV 로 대체(기존 동작).
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     bid = meta.get("generated_for_backlog", "D009")
     header = {
@@ -918,31 +939,54 @@ def write_outputs(tables: dict[str, list[dict]], meta: dict, out_dir: Path, para
     gz = ".gz" if use_gzip else ""
     opener = (lambda p: gzip.open(p, "wt", encoding="utf-8")) if use_gzip else (lambda p: open(p, "w", encoding="utf-8"))
     paths = {}
-    for name, recs in tables.items():
-        p = out_dir / f"{name}.jsonl{gz}"
-        with opener(p) as f:
-            f.write(f"# {header[name]} seed={meta['seed']} 기준일={meta['reference_date']} (python -m src.data.synth)\n")
-            for r in recs:
-                f.write(json.dumps(r, ensure_ascii=False) + "\n")
-        paths[name] = p
-    meta = dict(meta)
-    meta["params_path"] = str(params_path.relative_to(REPO_ROOT)) if params_path.is_relative_to(REPO_ROOT) else str(params_path)
-    meta["params_sha256"] = hashlib.sha256(params_path.read_bytes()).hexdigest()
-    meta_path = out_dir.parent / f"{out_dir.name}_meta.json{gz}"
-    with opener(meta_path) as f:
-        json.dump(meta, f, ensure_ascii=False, indent=1)
-    paths["meta"] = meta_path
+    if not only_flat:
+        for name, recs in tables.items():
+            p = out_dir / f"{name}.jsonl{gz}"
+            with opener(p) as f:
+                f.write(f"# {header[name]} seed={meta['seed']} 기준일={meta['reference_date']} (python -m src.data.synth)\n")
+                for r in recs:
+                    f.write(json.dumps(r, ensure_ascii=False) + "\n")
+            paths[name] = p
+        meta = dict(meta)
+        meta["params_path"] = str(params_path.relative_to(REPO_ROOT)) if params_path.is_relative_to(REPO_ROOT) else str(params_path)
+        meta["params_sha256"] = hashlib.sha256(params_path.read_bytes()).hexdigest()
+        meta_path = out_dir.parent / f"{out_dir.name}_meta.json{gz}"
+        with opener(meta_path) as f:
+            json.dump(meta, f, ensure_ascii=False, indent=1)
+        paths["meta"] = meta_path
     df = flatten(tables, meta)
+    csv = out_dir.parent / f"{out_dir.name}_flat.csv{gz}"
     try:
         pq = out_dir.parent / f"{out_dir.name}.parquet"
         df.to_parquet(pq, index=False)
         paths["parquet"] = pq
+        if flat_csv:
+            df.to_csv(csv, index=False)
+            paths["flat_csv"] = csv
     except ImportError as e:   # pyarrow/fastparquet 없으면 CSV 로 대체 저장(같은 열; pandas 가 .gz 를 투명하게 읽는다)
-        csv = out_dir.parent / f"{out_dir.name}_flat.csv{gz}"
         df.to_csv(csv, index=False)
         paths["flat_csv"] = csv
         print(f"[warn] parquet 저장 생략({e}) → {csv.name} 로 대체", file=sys.stderr)
     return paths
+
+
+def load_flat(version: str | Path, synth_dir: Path = DEFAULT_OUT.parent):
+    """평탄 테이블 읽기: `<synth_dir>/<version>.parquet` 이 있으면 parquet, 없으면 `<version>_flat.csv[.gz]`(D034c).
+
+    두 형식은 같은 행·열이다(parquet 은 dtype 보존: None → NaN/<NA>, 날짜는 ISO 문자열 그대로). version 에 경로를 주면 그 파일을 읽는다.
+    """
+    import pandas as pd
+
+    v = Path(version)
+    if v.suffix in (".parquet", ".csv", ".gz") and v.exists():
+        return pd.read_parquet(v) if v.suffix == ".parquet" else pd.read_csv(v)
+    pq = synth_dir / f"{version}.parquet"
+    if pq.exists():
+        return pd.read_parquet(pq)
+    for csv in (synth_dir / f"{version}_flat.csv.gz", synth_dir / f"{version}_flat.csv"):
+        if csv.exists():
+            return pd.read_csv(csv)
+    raise FileNotFoundError(f"{version}: {pq.name} / {version}_flat.csv[.gz] 없음 ({synth_dir})")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -956,10 +1000,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--expiry-anchor", choices=["reference", "buy"], default=None)
     ap.add_argument("--summary", type=Path, default=None, help="요약 텍스트 저장 경로(생략하면 stdout 만)")
     ap.add_argument("--gzip", action="store_true", help="JSONL·meta·flat CSV 를 gzip 으로 저장(대용량 v2용)")
+    ap.add_argument("--predraw-noise", action="store_true", help="v2.1c: 결과 분기 전 잡음 선추첨(params v2_1.predraw_noise=true 와 같음; 거래 결과가 재추첨됨)")
+    ap.add_argument("--only-flat", action="store_true", help="JSONL·meta 는 쓰지 않고 평탄 테이블(parquet)만 저장(커밋된 JSONL 불변 유지)")
+    ap.add_argument("--flat-csv", action="store_true", help="parquet 이 되는 환경에서도 _flat.csv[.gz] 를 함께 저장")
     a = ap.parse_args(argv)
     params = load_params(a.params)
+    if a.predraw_noise:
+        params.setdefault("v2_1", {})
+        params["v2_1"] = dict(params["v2_1"] or {}, predraw_noise=True)
     tables, meta = generate(params, a.seed, a.n_products, a.n_sellers, a.reference_date, a.expiry_anchor)
-    paths = write_outputs(tables, meta, a.out, a.params, use_gzip=a.gzip)
+    paths = write_outputs(tables, meta, a.out, a.params, use_gzip=a.gzip, only_flat=a.only_flat, flat_csv=a.flat_csv)
     text = summarize(tables, meta, params)
     print(text)
     if a.summary:

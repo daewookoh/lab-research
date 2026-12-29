@@ -1,0 +1,4 @@
+version,n_tx,hash_regen,hash_committed,same,predraw_noise_meta
+v2,11980,1923df4fb63c,1923df4fb63c,True,False
+v2_1,11940,04f8bd1fb680,04f8bd1fb680,True,False
+v2_1b,11904,a7b9f81bf3e9,a7b9f81bf3e9,True,False

@@ -1,0 +1,73 @@
+# D034c 1/3 (Q2 D061) — predraw_noise · 거래 단위 짝 비교 · parquet 점검 — 2026-12-29 (전부 합성 데이터)
+환경: pandas 3.0.5 numpy 2.5.3 pyarrow 27.0.0
+
+## 1. 옵션 끔(기본) — 코드 변경 뒤 params 재생성 transaction 해시 vs 커밋본
+  v2     거래 11980 해시 1923df4fb63c vs 커밋 1923df4fb63c → 동일 ; meta.predraw_noise False (3s)
+  v2_1   거래 11940 해시 04f8bd1fb680 vs 커밋 04f8bd1fb680 → 동일 ; meta.predraw_noise False (3s)
+  v2_1b  거래 11904 해시 a7b9f81bf3e9 vs 커밋 a7b9f81bf3e9 → 동일 ; meta.predraw_noise False (4s)
+
+## 2. predraw 켬 — A = v2.1+P / B = v2.1+withdraw_seller+P(W 만 다름) / C = v2.1b+P (seed 20261222 공통, 10,000 상품)
+  생성 3개 10s ; 거래 A 11927 / B 11927 / C 11963 (v2.1 커밋 11,940 · v2.1b 11,904)
+  A 검증기 transaction 오류 0 product 오류 0
+  B 검증기 transaction 오류 0 product 오류 0
+  C 검증기 transaction 오류 0 product 오류 0
+  A↔B 단계별 동일: {'seller': True, 'product': True, 'market_price': True, 'trend_index': True} ; 거래 ID 열 동일 True ; 잠재 T·채널 전부 동일 True ; 등록·매입 블록 동일 True  (12-23 은 첫 철회 거래 이후 재추첨 → 공통 ID 잠재 T 일치 .002)
+  옵션 자체의 효과(A vs 커밋 v2.1, 같은 seed·결과 재추첨): 거래 수 11927 vs 11940 ; 상태 비율 A sold 0.591 / withdrawn 0.227 / partially_sold 0.115 / listed 0.065 / disposed 0.002 ; v2.1 sold 0.591 / withdrawn 0.224 / partially_sold 0.117 / listed 0.066 / disposed 0.002
+  상태 전이 A→B (행 A, 열 B):
+                              sold      withdrawn partially_sold         listed       disposed
+               sold           6572            474              0              0              0
+          withdrawn            164           2484             45             14              4
+     partially_sold              0            157           1214              0              0
+             listed              0             43              0            733              0
+           disposed              0              3              0              0             20
+  상태 바뀐 거래 904 / 11927 = 0.076 ; sold→withdrawn 474 · withdrawn→sold 164 · 절단(listed/partial)→withdrawn 200 · withdrawn→절단 59
+  철회율 A 0.227 → B 0.265 (**순수 Jensen 효과 +0.038, 재추첨 없음**; 12-23 재추첨 포함 .224 → .272 = +.048) ; C(v2.1b+P) 0.252 (커밋 v2.1b .254)
+  log(W_B/W_A) vs v 상관 0.9950 (ceil 반올림만 남음) ; |log 비 − v| 중앙값 0.0026
+  v low (withdraw often)     n  4009 v̄ -0.708 철회 A 0.225 → B 0.373 (+0.148) ; 판매 A 0.579 → B 0.477 ; 전이 0.148 (sold→w 0.102 · w→sold 0.000)
+  v mid                      n  3946 v̄ -0.146 철회 A 0.233 → B 0.254 (+0.021) ; 판매 A 0.597 → B 0.580 ; 전이 0.022 (sold→w 0.017 · w→sold 0.000)
+  v high (withdraw rarely)   n  3972 v̄ +0.390 철회 A 0.224 → B 0.167 (-0.057) ; 판매 A 0.597 → B 0.638 ; 전이 0.057 (sold→w 0.000 · w→sold 0.041)
+  A v2.1+P     판매자(≥10) 415 과분산 1.26배 sd 0.050 ; Spearman(v, 철회율) -0.013
+  B v2.1+W+P   판매자(≥10) 415 과분산 1.92배 sd 0.099 ; Spearman(v, 철회율) -0.635
+  C v2.1b+P    판매자(≥10) 409 과분산 1.98배 sd 0.100 ; Spearman(v, 철회율) -0.586
+  v2.1 (커밋)    판매자(≥10) 411 과분산 1.32배 sd 0.055 ; Spearman(v, 철회율) -0.001
+  v2.1b (커밋)   판매자(≥10) 410 과분산 2.02배 sd 0.103 ; Spearman(v, 철회율) -0.643
+  판매자 짝(≥10, 415명): Δ철회율(B−A) vs v Spearman -0.878 (12-23 은 재추첨 때문에 이 숫자를 못 냈음) ; Δ 분위 p10/p50/p90 [-0.083, 0.0, 0.196]
+
+## 3. P1(cutoff 2026-07-01, H=60) 기준값 — predraw 데이터(결과 재추첨)에서 다시 잼
+  [A v2.1+P] train 5053 / test 4197 ; test sold 2784 · withdrawn 903
+    판매 T  15 (D021)  C 0.718 | sold ±20% 0.162 | σ 0.868
+    판매 T  16 SEASON  C 0.731 | sold ±20% 0.208 | σ 0.855
+    판매 T  16 + swr   C 0.732 | sold ±20% 0.210 | σ 0.853
+      ΔC(16 SEASON − 15 (D021)) +0.014 [+0.010, +0.018]
+      ΔC(16 + swr − 16 SEASON) +0.000 [-0.001, +0.002]
+    철회 W  16 SEASON  C 0.588 | σ 1.625
+    철회 W  16 + swr   C 0.588 | σ 1.625 | β(swr) +0.006±0.035
+      ΔC(16+swr − 16) -0.000 [-0.000, +0.000]
+  [B v2.1+W+P] train 5053 / test 4197 ; test sold 2670 · withdrawn 1081
+    판매 T  15 (D021)  C 0.721 | sold ±20% 0.165 | σ 0.861
+    판매 T  16 SEASON  C 0.734 | sold ±20% 0.211 | σ 0.847
+    판매 T  16 + swr   C 0.735 | sold ±20% 0.207 | σ 0.846
+      ΔC(16 SEASON − 15 (D021)) +0.013 [+0.010, +0.017]
+      ΔC(16 + swr − 16 SEASON) +0.001 [-0.000, +0.002]
+    철회 W  16 SEASON  C 0.591 | σ 1.603
+    철회 W  16 + swr   C 0.606 | σ 1.592 | β(swr) -0.263±0.032
+      ΔC(16+swr − 16) +0.015 [+0.007, +0.025]
+  [C v2.1b+P] train 4556 / test 4483 ; test sold 2850 · withdrawn 1150
+    판매 T  15 (D021)  C 0.735 | sold ±20% 0.162 | σ 0.883
+    판매 T  16 SEASON  C 0.745 | sold ±20% 0.196 | σ 0.867
+    판매 T  16 + swr   C 0.745 | sold ±20% 0.196 | σ 0.867
+      ΔC(16 SEASON − 15 (D021)) +0.010 [+0.007, +0.014]
+      ΔC(16 + swr − 16 SEASON) -0.000 [-0.000, +0.000]
+    철회 W  16 SEASON  C 0.571 | σ 1.641
+    철회 W  16 + swr   C 0.605 | σ 1.626 | β(swr) -0.272±0.036
+      ΔC(16+swr − 16) +0.034 [+0.022, +0.046]
+  나란히(선형 15 / 16 C): v2 .731/.743 · v2.1 .725/.735 · v2.1b .735/.745 (predraw 끔, 커밋) vs 위 A/B/C (predraw 켬) ; 12-23 철회 모델 ΔC(swr) v2.1 −.000 · v2.1b +.032 [+.019,+.047]
+  (소요 144초)
+
+## 4. parquet — params 재생성 → data/synth/<v>.parquet 저장, 커밋 flat CSV 와 대조, 크기·읽기 시간
+  v1     parquet 0.16MB vs v1_flat.csv 0.38MB ; 행 1199 열 55(CSV 48, 새 열 listed_month,season_state,latent_mult_brand,latent_mult_season,latent_mult_seller,latent_seller_u,latent_seller_v_withdraw) 행·공통 열 동일 True 값 불일치 열 0  ; 읽기 parquet 15ms / csv 10ms ; load_flat → parquet True
+  v2     parquet 1.07MB vs v2_flat.csv.gz 1.01MB ; 행 11980 열 55(CSV 54, 새 열 latent_seller_v_withdraw) 행·공통 열 동일 True 값 불일치 열 0  ; 읽기 parquet 21ms / csv 93ms ; load_flat → parquet True
+  v2_1   parquet 1.07MB vs v2_1_flat.csv.gz 1.01MB ; 행 11940 열 55(CSV 54, 새 열 latent_seller_v_withdraw) 행·공통 열 동일 True 값 불일치 열 0  ; 읽기 parquet 13ms / csv 90ms ; load_flat → parquet True
+  v2_1b  parquet 1.09MB vs v2_1b_flat.csv.gz 1.03MB ; 행 11904 열 55(CSV 55) 행·공통 열 동일 True 값 불일치 열 0  ; 읽기 parquet 11ms / csv 88ms ; load_flat → parquet True
+
+총 소요 179초
