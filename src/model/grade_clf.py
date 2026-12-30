@@ -10,6 +10,8 @@ D024 에서 정한 정답 등급 L1(`grade.outcome_grade`: 30/60/90일 사다리
   (b) 생존 모델의 등급 확률 — 전 행(절단 포함)으로 학습한 D021 선형 AFT·D022 GBM 의 S(t) 를 경계에서 잘라 4 칸으로
       `grade.grade_probs_lognormal`(AFT), `survival_grade_probs`(GBM S 행렬). 둘 다 **순(net)** 확률 — 철회를 절단으로 본 것이라
       L1(철회=D) 라벨과는 정의가 다르다(D 확률 과소). 직접 분류와 비교할 때 이 차이가 드러나야 정상.
+      `competing_grade_probs`(D056, 12-30) — D023b 경쟁위험 모델의 **판매 CIF** 를 경계에서 잘라 4 칸으로: P(D) = 1 − CIF(b3) 는
+      "b3 일 안에 (철회보다 먼저) 팔리지 않을 확률" 이라 L1(철회=D) 라벨의 정의와 정확히 같다. 전 행(절단 포함) 학습이면서 라벨 정의가 맞는 유일한 확률.
   (c) 결정 규칙 — `decide(probs, rule)`:
       "argmax"   최대 확률 (D024 §2: 로그정규 꼬리 때문에 C 소멸 — 금지 권고)
       "median"   누적확률이 .5 를 처음 넘는 등급 = |등급 차| 절대 비용의 베이즈 결정
@@ -38,8 +40,8 @@ from src.model.duration_gbm import CatCodes, _check_spec, _frame
 from src.model.duration_linear import DEFAULT_SPEC, Encoder, FeatureSpec, _with_season, build_design, fit_encoder
 
 __all__ = ["labeled_mask", "full_followup_only", "MultinomialGrade", "fit_multinomial", "HGBGrade", "fit_hgb_grade",
-           "OrdinalLogit", "fit_ordinal_logit", "survival_grade_probs", "decide", "tune_weights", "step_cost_matrix",
-           "prob_scores", "DEFAULT_HGB_PARAMS"]
+           "OrdinalLogit", "fit_ordinal_logit", "survival_grade_probs", "competing_grade_probs", "mix_withdraw_rate", "decide",
+           "tune_weights", "step_cost_matrix", "prob_scores", "class_reliability", "DEFAULT_HGB_PARAMS"]
 
 GR = list(GRADES)
 _IDX = {g: i for i, g in enumerate(GR)}
@@ -230,6 +232,26 @@ def survival_grade_probs(model, df: pd.DataFrame, bounds: Sequence[float] = DEFA
     return np.clip(probs, 0.0, 1.0)
 
 
+def competing_grade_probs(model, df: pd.DataFrame, bounds: Sequence[float] = DEFAULT_BOUNDS) -> np.ndarray:
+    """경쟁위험 모델(competing_aft.CompetingAFT: predict_cif(df, h) = P(T ≤ h, T < W | x)) → L1 정의와 일치하는 등급 확률 n × 4.
+
+    P(A) = CIF(b1), P(B) = CIF(b2) − CIF(b1), P(C) = CIF(b3) − CIF(b2), **P(D) = 1 − CIF(b3)**
+    = P(b3 일까지 철회가 먼저) + P(b3 일까지 무사건) + (폐기가 모델에 없으면 폐기도 '무사건' 쪽) — L1 의 D(철회·미판매) 와 같은 사건.
+    CIF 는 h 에 단조 증가지만 수치 적분 오차 방지로 단조 보정한다. 순(net) 확률과 달리 D 를 과소 예측하지 않아야 정상.
+    """
+    cif = np.column_stack([model.predict_cif(df, float(b)) for b in bounds])
+    cif = np.clip(np.maximum.accumulate(cif, axis=1), 0.0, 1.0)
+    probs = np.column_stack([cif[:, 0], *[cif[:, i] - cif[:, i - 1] for i in range(1, len(bounds))], 1.0 - cif[:, -1]])
+    return np.clip(probs, 0.0, 1.0)
+
+
+def mix_withdraw_rate(probs_net: np.ndarray, w_rate: float) -> np.ndarray:
+    """D025 §3 의 상수 철회율 혼합 P' = (1 − w)·P_net + w·1[D] — 순 확률을 L1 쪽으로 옮기는 가장 단순한 보정(비교 기준선)."""
+    p = np.asarray(probs_net, dtype=float) * (1.0 - w_rate)
+    p[:, -1] += w_rate
+    return np.clip(p, 0.0, 1.0)
+
+
 # ----------------------------------------------------------------------------------------------- (c) 결정 규칙
 def step_cost_matrix(power: float = 1.0, k: int = 4) -> np.ndarray:
     """비용(정답 i, 예측 j) = |i − j|^power. power 1 = 절대 단계 비용(베이즈 결정 = 중앙값), 2 = 제곱(= 기대값 반올림에 가까움)."""
@@ -299,3 +321,27 @@ def prob_scores(probs: np.ndarray, y) -> dict:
     return {"n": int(len(yi)), "logloss": ll, "brier": brier,
             "mean_prob": {g: float(p[:, i].mean()) for i, g in enumerate(GR)},
             "true_rate": {g: float(onehot[:, i].mean()) for i, g in enumerate(GR)}}
+
+
+def class_reliability(probs: np.ndarray, y, grade: str = "D", n_bins: int = 10) -> dict:
+    """한 등급의 확률 보정 — 십분위(예측확률 분위) 안 평균 예측 vs 실제 비율, ECE(가중 |차|), 분리도 Brier. 라벨 None 행 제외.
+
+    D 등급에 쓰면 "순 확률의 D 과소" 가 몇 분위에서 얼마나인지 보인다. bins 는 [{lo, hi, n, pred_mean, true_rate}] (분위 경계는 예측값 분위수)."""
+    y = np.asarray(y, dtype=object)
+    keep = labeled_mask(y)
+    p = np.asarray(probs, dtype=float)[keep]
+    p = p / np.maximum(p.sum(axis=1, keepdims=True), 1e-12)
+    pk = p[:, _IDX[grade]]
+    yk = (y[keep] == grade).astype(float)
+    edges = np.unique(np.quantile(pk, np.linspace(0, 1, n_bins + 1)))
+    idx = np.clip(np.searchsorted(edges, pk, side="right") - 1, 0, max(len(edges) - 2, 0))
+    bins, ece = [], 0.0
+    for b in range(max(len(edges) - 1, 1)):
+        m = idx == b
+        if not m.any():
+            continue
+        pm, tr = float(pk[m].mean()), float(yk[m].mean())
+        bins.append({"lo": float(edges[b]), "hi": float(edges[min(b + 1, len(edges) - 1)]), "n": int(m.sum()), "pred_mean": pm, "true_rate": tr})
+        ece += m.mean() * abs(pm - tr)
+    return {"grade": grade, "n": int(len(pk)), "ece": float(ece), "brier": float(np.mean((pk - yk) ** 2)),
+            "pred_mean": float(pk.mean()), "true_rate": float(yk.mean()), "bins": bins}
