@@ -1,0 +1,61 @@
+
+== 1. 12월 커밋 이력 (main) ==
+총 커밋 40건 / 작업 커밋 20 / 노트·검토 커밋 20 / 그 외(연구책임자 등) 0
+실행된 근무일(커밋 있는 날): 20일 — 2026-12-01, 2026-12-02, 2026-12-03, 2026-12-04, 2026-12-08, 2026-12-09, 2026-12-10, 2026-12-11, 2026-12-14, 2026-12-15, 2026-12-16, 2026-12-17, 2026-12-18, 2026-12-21, 2026-12-22, 2026-12-23, 2026-12-24, 2026-12-28, 2026-12-29, 2026-12-30
+연구책임자 커밋:
+12월 근무일 22일(12-25 성탄절 제외), 자동 실행 기록 없는 날 1일: 2026-12-07
+
+== 2. 코드·문서 규모 (현재 main) ==
+  src/*.py                  36 파일   9396 줄
+  tests/*.py                32 파일   4397 줄
+  research/**/*.py          32 파일   9375 줄
+  research/**/*.md          39 파일   3735 줄
+  notes/*.md                40 파일   2283 줄
+  review/*.md               11 파일    599 줄
+  data/schema/*.json         6 파일    946 줄
+  data/**/*.yaml            11 파일   2314 줄
+  테스트 함수 349개 / 31파일: categories 8, competing_aft 6, competing_grade 4, duration_gbm 9, duration_linear 10, extract_metrics 8, extract_samples 7, gold 8, grade 8, grade_clf 8, market_price 22, metrics 13, output_schema 8, pipeline 9, price 11, product 17, reflow_v0 42, season 8, season_spec 5, seller 24, sources 8, split 8, survival 11, synth 7, synth_predraw 7, synth_v2 7, synth_v2_1 8, synth_v2_1b 7, transaction 31, trend 9, validate 11
+  그림(png) 71장
+
+== 3. 백로그 상태 (backlog/Q1.md + Q2.md) ==
+ [Q1]
+  항목 42건: blocked 2, done 37, todo 3
+  2026년 11월: done 15
+  2026년 12월: blocked 2, done 12, todo 1
+  2027년 1월: done 10, todo 2
+  과제별: 공통 done 7, 공통 todo 2, 과제1 blocked 2, 과제1 done 27, 과제1 todo 1, 과제2 done 3
+  blocked/todo: D017b[blocked], D018b[blocked], D026[todo], D033b[todo], D034c[todo]
+  done 목록: D001, D002, D003, D004, D005, D006, D007, D008, D009, D010, D011, D012, D013, D014, D015, D016, D017, D018, D019, D020, D021, D021b, D022, D023, D023b, D024, D025, D027, D028, D029, D030, D031, D031b, D032, D033, D034a, D034b
+ [Q2]
+  항목 58건: done 3, todo 55
+  과제별: 공통 todo 6, 과제1 done 3, 과제1 todo 34, 과제2 todo 15
+  blocked/todo: D035[todo], D036[todo], D037[todo], D038[todo], D039[todo], D040[todo], D041[todo], D042[todo], D043[todo], D044[todo], D045[todo], D046[todo], D047[todo], D048[todo], D049[todo], D050[todo], D051[todo], D052[todo], D053[todo], D054[todo], D057[todo], D058[todo], D059[todo], D060[todo], D062[todo], D063[todo], D064[todo], D065[todo], D066[todo], D067[todo], D068[todo], D069[todo], D070[todo], D071[todo], D072[todo], D073[todo], D074[todo], D075[todo], D076[todo], D077[todo], D078[todo], D079[todo], D080[todo], D081[todo], D082[todo], D083[todo], D084[todo], D085[todo], D086[todo], D087[todo], D088[todo], D089[todo], D090[todo], D091[todo], D092[todo]
+  done 목록: D055, D056, D061
+
+== 4. 주간 검토 파일 — 서명·답변 상태 ==
+  2026-W49.md: 서명 대기 / 질문 14건(이월 묶음 4 제외 신규 10) / 답변 0건 / 코멘트 없음
+  2026-W50.md: 서명 대기 / 질문 15건(이월 묶음 4 제외 신규 11) / 답변 0건 / 코멘트 없음
+  2026-W51.md: 서명 대기 / 질문 16건(이월 묶음 5 제외 신규 11) / 답변 0건 / 코멘트 없음
+  2026-W52.md: 서명 대기 / 질문 14건(이월 묶음 4 제외 신규 10) / 답변 0건 / 코멘트 없음
+  2026-W53.md: 서명 대기 / 질문 10건(이월 묶음 3 제외 신규 7) / 답변 0건 / 코멘트 없음
+  합계: 신규 질문 49건, 답변 0건
+
+== 5. 합성 데이터 자산 ==
+  v2 version: 2
+  v2 seed: 20261118
+  v2 reference_date: 2026-11-18
+  v2 건수: seller 800, product 10,000, market_price 14,945, transaction 11,980
+  v2_1 seed 20261222 건수: seller 800, product 10,000, market_price 14,958, transaction 11,940, trend_index 480
+  v2_1b seed 20261222 건수: seller 800, product 10,000, market_price 14,952, transaction 11,904, trend_index 480
+  parquet v1.parquet 153KB
+  parquet v2.parquet 1049KB
+  parquet v2_1.parquet 1047KB
+  parquet v2_1b.parquet 1061KB
+  v1: market_price.jsonl 744KB, product.jsonl 650KB, seller.jsonl 207KB, transaction.jsonl 781KB
+  v2: market_price.jsonl.gz 483KB, product.jsonl.gz 447KB, seller.jsonl.gz 168KB, transaction.jsonl.gz 535KB
+  v2_1: market_price.jsonl.gz 486KB, product.jsonl.gz 455KB, seller.jsonl.gz 167KB, transaction.jsonl.gz 536KB, trend_index.jsonl.gz 9KB
+  v2_1b: market_price.jsonl.gz 486KB, product.jsonl.gz 454KB, seller.jsonl.gz 181KB, transaction.jsonl.gz 531KB, trend_index.jsonl.gz 9KB
+
+== 6. 테스트·환경 (2026-12-31 실행) ==
+  세션 시작 시: lightgbm·pyarrow 미설치 → pytest 386 passed, 1 skipped(tests/test_synth_predraw.py pyarrow 의존)
+  pip install lightgbm pyarrow 성공(4.7.0 / 27.0.0) → pytest 387 passed
